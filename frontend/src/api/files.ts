@@ -32,17 +32,21 @@ export interface ListParams {
 
 export function listChildren(
   folderId: number,
-  params: ListParams & { folder_only?: boolean } = {},
+  params: ListParams & { folder_only?: boolean; space_id?: number } = {},
 ): Promise<ChildrenPage> {
   return request.get(`/folders/${folderId}/children`, { params });
 }
 
-export function getPath(folderId: number): Promise<PathEntry[]> {
-  return request.get(`/folders/${folderId}/path`).then((d) => (d as unknown as { items: PathEntry[] }).items);
+export function getPath(folderId: number, spaceId?: number): Promise<PathEntry[]> {
+  return request
+    .get(`/folders/${folderId}/path`, { params: spaceId ? { space_id: spaceId } : {} })
+    .then((d) => (d as unknown as { items: PathEntry[] }).items);
 }
 
-export function createFolder(parentId: number, name: string): Promise<FileItem> {
-  return request.post("/folders", { parent_id: parentId, name });
+export function createFolder(parentId: number, name: string, spaceId?: number): Promise<FileItem> {
+  return request.post("/folders", { parent_id: parentId, name }, {
+    params: spaceId ? { space_id: spaceId } : {},
+  });
 }
 
 export function renameFile(fileId: number, newName: string): Promise<FileItem> {
@@ -54,12 +58,16 @@ export interface BatchResult {
   results: { id: number; ok: boolean; code?: number; message?: string; new_ids?: number[]; trashed?: number; name?: string }[];
 }
 
-export function moveFiles(fileIds: number[], targetFolderId: number): Promise<BatchResult> {
-  return request.post("/files/move", { file_ids: fileIds, target_folder_id: targetFolderId });
+export function moveFiles(fileIds: number[], targetFolderId: number, spaceId?: number): Promise<BatchResult> {
+  return request.post("/files/move", { file_ids: fileIds, target_folder_id: targetFolderId }, {
+    params: spaceId ? { space_id: spaceId } : {},
+  });
 }
 
-export function copyFiles(fileIds: number[], targetFolderId: number): Promise<BatchResult> {
-  return request.post("/files/copy", { file_ids: fileIds, target_folder_id: targetFolderId });
+export function copyFiles(fileIds: number[], targetFolderId: number, spaceId?: number): Promise<BatchResult> {
+  return request.post("/files/copy", { file_ids: fileIds, target_folder_id: targetFolderId }, {
+    params: spaceId ? { space_id: spaceId } : {},
+  });
 }
 
 export function batchDelete(fileIds: number[]): Promise<BatchResult> {
@@ -68,7 +76,7 @@ export function batchDelete(fileIds: number[]): Promise<BatchResult> {
 
 export function searchFiles(
   q: string,
-  params: ListParams = {},
+  params: ListParams & { scope?: "name" | "all" } = {},
 ): Promise<ChildrenPage> {
   return request.get("/files/search", { params: { q, ...params } });
 }

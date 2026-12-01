@@ -20,9 +20,10 @@ class UploadInitRequest(BaseModel):
 
 
 @router.post("/init")
-async def init(body: UploadInitRequest, user: CurrentUser, db: DB) -> dict:
+async def init(body: UploadInitRequest, user: CurrentUser, db: DB,
+               space_id: int | None = Query(default=None)) -> dict:
     return await upload_service.init_upload(
-        db, user, body.parent_id, body.file_name, body.size, body.declared_sha256
+        db, user, body.parent_id, body.file_name, body.size, body.declared_sha256, space_id
     )
 
 

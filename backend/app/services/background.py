@@ -48,7 +48,7 @@ def register_consumer(event_type: str, handler) -> None:
     _outbox_consumers[event_type] = handler
 
 
-async def dispatch_outbox_once(db) -> dict:
+async def dispatch_outbox_once(db, storage=None) -> dict:
     rows = (await db.execute(
         select(Outbox).where(Outbox.status == OUTBOX_PENDING).order_by(Outbox.id).limit(50)
     )).scalars().all()
@@ -58,7 +58,7 @@ async def dispatch_outbox_once(db) -> dict:
         try:
             if handler is not None:
                 payload = json.loads(row.payload) if row.payload else {}
-                await handler(row.id, payload)  # 消费者按 event id 幂等
+                await handler(db, storage, row.id, payload)  # 消费者按 event id 幂等
             row.status = OUTBOX_DONE
             done += 1
         except Exception as exc:  # noqa: BLE001 — 重试上限内继续
@@ -70,6 +70,10 @@ async def dispatch_outbox_once(db) -> dict:
                     "outbox event failed permanently",
                     extra={"event_id": row.id, "event_type": row.event_type, "error": str(exc)},
                 )
+                from app.services.alert_service import emit_alert
+
+                await emit_alert(db, "OUTBOX_DELIVERY_FAILED",
+                                 f"事件 {row.id}（{row.event_type}）投递 {MAX_RETRY} 次失败")
             else:
                 logger.warning(
                     "outbox event delivery retry",
@@ -223,6 +227,10 @@ async def _reconcile_ref_counts(db) -> dict:
         if await db.get(StorageObject, oid) is None:
             logger.error("referenced storage_object missing — DO NOT mask", extra={"object_id": oid})
             missing += 1
+            from app.services.alert_service import emit_alert
+
+            await emit_alert(db, "REFERENCED_OBJECT_MISSING",
+                             f"对象 {oid} 被版本引用但记录缺失——已告警，未掩盖")
     if mismatches or missing:
         await db.commit()
     return {"mismatches_fixed": mismatches, "missing_alerted": missing}
@@ -253,6 +261,14 @@ async def _retry_deleting(db, storage) -> int:
 _tasks: dict[str, asyncio.Task] = {}
 
 
+from app.services import async_tasks as _async_tasks  # noqa: E402  (消费者注册：模块级幂等)
+
+register_consumer("file.created", _async_tasks.on_file_created)
+register_consumer("version.created", _async_tasks.on_file_created)
+register_consumer("file.trashed", _async_tasks.on_file_removed)
+register_consumer("file.deleted", _async_tasks.on_file_removed)
+
+
 async def start_background_loops(app) -> None:
     settings = get_settings()
     interval = settings.background_interval_seconds
@@ -263,7 +279,7 @@ async def start_background_loops(app) -> None:
                 from app.db.session import get_session_factory
 
                 async with get_session_factory()() as db:
-                    await dispatch_outbox_once(db)
+                    await dispatch_outbox_once(db, app.state.storage)
             except Exception:  # noqa: BLE001
                 logger.exception("outbox loop iteration failed")
             await asyncio.sleep(min(interval, 15))

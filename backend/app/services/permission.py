@@ -44,6 +44,19 @@ async def ensure_role(
     return role
 
 
+async def resolve_space(db: AsyncSession, user_id: int, space_id: int | None = None) -> Space:
+    """统一空间解析：None=个人空间；否则须为成员（非成员 404 隐藏存在性）。"""
+    if space_id is None:
+        return await get_personal_space(db, user_id)
+    space = await db.get(Space, space_id)
+    if space is None:
+        raise BizError(ErrorCode.NOT_FOUND)
+    role = await PermissionResolver.get_role(db, user_id, space_id)
+    if role is None:
+        raise BizError(ErrorCode.NOT_FOUND)
+    return space
+
+
 async def get_personal_space(db: AsyncSession, user_id: int) -> Space:
     """个人空间：注册事务内创建，正常必然存在；缺失属于不变量被破坏。"""
     space = (
@@ -56,4 +69,4 @@ async def get_personal_space(db: AsyncSession, user_id: int) -> Space:
     return space
 
 
-__all__ = ["PermissionResolver", "ensure_role", "get_personal_space", "ROLE_RANK", "ROLE_OWNER"]
+__all__ = ["PermissionResolver", "ensure_role", "get_personal_space", "resolve_space", "ROLE_RANK", "ROLE_OWNER"]

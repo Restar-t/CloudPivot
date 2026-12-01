@@ -8,6 +8,7 @@
 - 搜索：文件名 LIKE，通配符转义，仅本空间 NORMAL 行，分页排序复用 M2 参数。
 """
 import logging
+from sqlalchemy import text
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,7 +17,8 @@ from app.core.errors import BizError, ErrorCode
 from app.core.logging import space_id_var
 from app.models.file_version import FileVersion
 from app.models.operation_log import ACTION_DELETE, OperationLog
-from app.models.space import ROLE_EDITOR, ROLE_VIEWER, Space
+from app.models.space import ROLE_ADMIN, ROLE_EDITOR, ROLE_VIEWER, Space, SpaceMember
+from app.models.search_alert import FileIndex
 from app.models.storage_object import StorageObject
 from app.models.user import User
 from app.models.user_file import FILE_STATUS_NORMAL, UserFile
@@ -65,6 +67,8 @@ async def move_files(db: AsyncSession, user: User, file_ids: list[int], target_f
             if row is None or row.status != FILE_STATUS_NORMAL:
                 raise BizError(ErrorCode.NOT_FOUND)
             await ensure_role(db, user.id, row.space_id, ROLE_EDITOR)
+            if row.space_id != space.id:
+                raise BizError(ErrorCode.FORBIDDEN, message="跨空间移动首版不支持（请用复制）")
             if row.parent_id == target_folder_id:
                 results.append({"id": fid, "ok": True, "message": "已在目标目录"})  # 幂等
                 continue
@@ -101,7 +105,10 @@ async def copy_files(db: AsyncSession, user: User, file_ids: list[int], target_f
                 raise BizError(ErrorCode.NOT_FOUND)
             await ensure_role(db, user.id, src.space_id, ROLE_VIEWER)
             # 复制不产生命名冲突：克隆自动取下一个空位名（Windows「副本」风格），见 _copy_node
-            copied = await _copy_node(db, src, target_folder_id, limit, user.id)
+            # 跨空间复制双向校验：源空间 ADMIN+ + 目标 EDITOR+（目标已在函数头校验）+ 目标配额
+            if src.space_id != space.id:
+                await ensure_role(db, user.id, src.space_id, ROLE_ADMIN)
+            copied = await _copy_node(db, src, target_folder_id, limit, user.id, space.id)
             await db.commit()
             results.append({"id": fid, "ok": True, "new_ids": copied})
             logger.info("file copied", extra={"action": "copy", "src": fid, "count": len(copied)})
@@ -115,14 +122,14 @@ async def copy_files(db: AsyncSession, user: User, file_ids: list[int], target_f
 
 
 async def _copy_node(db: AsyncSession, src: UserFile, target_parent_id: int,
-                     quota_limit: int, operator_id: int) -> list[int]:
+                     quota_limit: int, operator_id: int, target_space_id: int) -> list[int]:
     """复制单个节点（文件：新行+同对象新版本+配额；目录：递归建结构）。返回新建的 user_file ids。
 
     说明：跨空间复制要求源空间 ADMIN/OWNER（M8 团队空间接入时强校验）；
     当前个人空间内复制，源角色校验由调用方完成。
     """
     created: list[int] = []
-    # 目录 → 逐层 BFS：队列元素 (源id, 新parent_id)
+    # 目录 → 逐层 BFS：队列元素 (源id, 新parent_id)；克隆归属目标空间
     queue: list[tuple[int, int]] = [(src.id, target_parent_id)]
     while queue and len(created) < 100000:
         src_id, parent_id = queue.pop(0)
@@ -131,9 +138,9 @@ async def _copy_node(db: AsyncSession, src: UserFile, target_parent_id: int,
             continue
         # 复制语义：与既有项同名（含原地复制与自身同名）→ 自动取下一个空位名
         # （Windows「副本」风格），绝不覆盖既有行；子节点在新子树内一般不冲突。
-        final_name = await first_free_name(db, node.space_id, parent_id, node.name) or node.name
+        final_name = await first_free_name(db, target_space_id, parent_id, node.name) or node.name
         clone = UserFile(
-            space_id=node.space_id, parent_id=parent_id, name=final_name,
+            space_id=target_space_id, parent_id=parent_id, name=final_name,
             is_folder=node.is_folder, status=FILE_STATUS_NORMAL, alive=1,
             generation=0, size=node.size,
         )
@@ -155,7 +162,7 @@ async def _copy_node(db: AsyncSession, src: UserFile, target_parent_id: int,
             if obj is None:
                 raise BizError(ErrorCode.INTERNAL, message="源文件对象缺失", http_status=500)
             # 目标空间配额检查（逻辑大小计费，与物理去重无关）
-            await check_and_add_usage(db, node.space_id, quota_limit, node.size)
+            await check_and_add_usage(db, target_space_id, quota_limit, node.size)
             obj.ref_count += 1
             new_version = FileVersion(
                 file_id=clone.id, version_no=1, storage_object_id=obj.id,
@@ -199,22 +206,51 @@ async def search_files(
     db: AsyncSession, user: User, q: str,
     page: int = 1, page_size: int = 20,
     sort: str = "name", order: str = "asc",
+    content: bool = False,
 ) -> tuple[list[UserFile], int]:
-    space = await get_personal_space(db, user.id)
-    await ensure_role(db, user.id, space.id, ROLE_VIEWER)
-    space_id_var.set(space.id)
+    """搜索（M8.2 升级）：文件名 LIKE ∪ 内容索引（连接实时文件状态与成员资格，T15）。
+
+    内容检索按方言：MySQL 用 FULLTEXT ngram MATCH AGAINST；SQLite（单测）回退 LIKE。
+    """
+    space_ids = (await db.execute(
+        select(SpaceMember.space_id).where(SpaceMember.user_id == user.id)
+    )).scalars().all()
+    if not space_ids:
+        return [], 0
 
     pattern = f"%{_escape_like(q)}%"
     where = [
-        UserFile.space_id == space.id, UserFile.status == FILE_STATUS_NORMAL,
+        UserFile.space_id.in_(space_ids), UserFile.status == FILE_STATUS_NORMAL,
         UserFile.name.like(pattern, escape="\\"),
     ]
-    total = await db.scalar(select(func.count()).select_from(UserFile).where(*where))
+    name_stmt = select(UserFile.id).where(*where)
+
+    content_ids: list[int] = []
+    if content and q.strip():
+        idx_cond = FileIndex.space_id.in_(space_ids)
+        if db.bind is not None and db.bind.dialect.name == "mysql":
+            match = text("MATCH(content_text) AGAINST (:q IN NATURAL LANGUAGE MODE)")
+            rows = (await db.execute(
+                select(FileIndex.file_id).where(idx_cond).where(match.bindparams(q=q))
+            )).scalars().all()
+        else:
+            rows = (await db.execute(
+                select(FileIndex.file_id).where(
+                    idx_cond, FileIndex.content_text.like(pattern, escape="\\")
+                )
+            )).scalars().all()
+        content_ids = list(rows)
+
+    conditions = [UserFile.id.in_(name_stmt)] if not content_ids else [
+        UserFile.id.in_(name_stmt.scalar_subquery()) | UserFile.id.in_(content_ids)
+    ]
+    conditions += [UserFile.status == FILE_STATUS_NORMAL, UserFile.space_id.in_(space_ids)]
+    total = await db.scalar(select(func.count()).select_from(UserFile).where(*conditions))
     sort_col = {"name": UserFile.name, "size": UserFile.size, "uploaded_at": UserFile.updated_at}.get(sort)
     if sort_col is None:
         raise BizError(ErrorCode.BAD_REQUEST, message="不支持的排序字段")
     stmt = (
-        select(UserFile).where(*where)
+        select(UserFile).where(*conditions)
         .order_by(UserFile.is_folder.desc(), sort_col.desc() if order == "desc" else sort_col.asc())
         .offset((page - 1) * page_size).limit(page_size)
     )

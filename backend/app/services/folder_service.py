@@ -20,7 +20,7 @@ from app.models.user_file import (
     UserFile,
 )
 from app.schemas.file import FileItemOut
-from app.services.permission import ensure_role, get_personal_space
+from app.services.permission import ensure_role, get_personal_space, resolve_space
 
 logger = logging.getLogger(__name__)
 
@@ -34,9 +34,14 @@ _SORT_COLUMNS = {
 
 
 async def _resolve_parent(
-    db: AsyncSession, user: User, parent_id: int
+    db: AsyncSession, user: User, parent_id: int, space_id: int | None = None
 ) -> tuple[int, UserFile | None]:
     """parent_id → (space_id, 父目录行)。0=空间根（父行为 None）。非成员/不存在 → 404。"""
+    if parent_id == ROOT_PARENT_ID and space_id is not None:
+        space = await resolve_space(db, user.id, space_id)
+        await ensure_role(db, user.id, space.id, ROLE_VIEWER)
+        space_id_var.set(space.id)
+        return space.id, None
     if parent_id == ROOT_PARENT_ID:
         space = await get_personal_space(db, user.id)
         await ensure_role(db, user.id, space.id, ROLE_VIEWER)
@@ -50,16 +55,17 @@ async def _resolve_parent(
     return parent.space_id, parent
 
 
-async def create_folder(db: AsyncSession, user: User, parent_id: int, name: str) -> FileItemOut:
+async def create_folder(db: AsyncSession, user: User, parent_id: int, name: str,
+                        space_id: int | None = None) -> FileItemOut:
     name = validate_filename(name)
-    space_id, parent = await _resolve_parent(db, user, parent_id)
+    resolved_space_id, parent = await _resolve_parent(db, user, parent_id, space_id)
     # 目标父目录对写操作的角色要求：EDITOR+（VIEWER 只读）
-    await ensure_role(db, user.id, space_id, ROLE_EDITOR)
+    await ensure_role(db, user.id, resolved_space_id, ROLE_EDITOR)
     if parent is not None and parent.status != FILE_STATUS_NORMAL:  # 双检（并发下父目录可能刚进回收站）
         raise BizError(ErrorCode.NOT_FOUND)
 
     folder = UserFile(
-        space_id=space_id,
+        space_id=resolved_space_id,
         parent_id=parent_id,
         name=name,
         is_folder=True,
@@ -77,7 +83,7 @@ async def create_folder(db: AsyncSession, user: User, parent_id: int, name: str)
     logger.info(
         "folder created",
         extra={"action": "folder_create", "target": name, "folder_id": folder.id,
-               "user_id": user.id, "space_id": space_id},
+               "user_id": user.id, "space_id": resolved_space_id},
     )
     return FileItemOut.model_validate(folder)
 
@@ -90,17 +96,18 @@ async def list_children(
     page_size: int = 50,
     sort: str = "name",
     order: str = "asc",
+    space_id: int | None = None,
 ) -> tuple[list[FileItemOut], int]:
-    space_id, _parent = await _resolve_parent(db, user, folder_id)
+    space_resolved, _parent = await _resolve_parent(db, user, folder_id, space_id)
 
     base = select(UserFile).where(
-        UserFile.space_id == space_id,
+        UserFile.space_id == space_resolved,
         UserFile.parent_id == folder_id,
         UserFile.status == FILE_STATUS_NORMAL,
     )
     total = await db.scalar(
         select(func.count()).select_from(UserFile).where(
-            UserFile.space_id == space_id,
+            UserFile.space_id == space_resolved,
             UserFile.parent_id == folder_id,
             UserFile.status == FILE_STATUS_NORMAL,
         )
@@ -120,25 +127,26 @@ async def list_children(
     return [FileItemOut.model_validate(r) for r in rows], int(total or 0)
 
 
-async def get_path(db: AsyncSession, user: User, folder_id: int) -> list[dict]:
+async def get_path(db: AsyncSession, user: User, folder_id: int,
+                   space_id: int | None = None) -> list[dict]:
     """面包屑：从根到当前目录的祖先链；folder_id=0 返回 [根]。"""
     chain: list[dict] = []
     cur_id = folder_id
-    space_id: int | None = None
+    owner_space_id: int | None = None
     for _ in range(_MAX_DEPTH):
         if cur_id == ROOT_PARENT_ID:
             break
         node = await db.get(UserFile, cur_id)
         if node is None or node.status != FILE_STATUS_NORMAL:
             raise BizError(ErrorCode.NOT_FOUND)
-        space_id = node.space_id
+        owner_space_id = node.space_id
         chain.insert(0, {"id": node.id, "name": node.name})
         cur_id = node.parent_id
     else:
         raise BizError(ErrorCode.INTERNAL, message="目录层级过深或数据成环", http_status=500)
 
-    if space_id is not None:
-        await ensure_role(db, user.id, space_id, ROLE_VIEWER)
+    if owner_space_id is not None:
+        await ensure_role(db, user.id, owner_space_id, ROLE_VIEWER)
     chain.insert(0, {"id": ROOT_PARENT_ID, "name": "根目录"})
     return chain
 

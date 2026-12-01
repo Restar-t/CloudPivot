@@ -121,6 +121,9 @@ async def cancel_share(db: AsyncSession, user: User, share_id: int) -> dict:
         return {"cancelled": True, "auth_epoch": share.auth_epoch}  # 幂等
     share.status = SHARE_STATUS_CANCELLED
     share.auth_epoch += 1  # 旧会话全拒的开关
+    from app.models.upload import EVENT_SHARE_REVOKED, Outbox
+
+    db.add(Outbox(event_type=EVENT_SHARE_REVOKED, payload=f'{{"share_id": {share.id}}}'))
     await db.commit()
     logger.info(
         "share cancelled",
@@ -130,8 +133,8 @@ async def cancel_share(db: AsyncSession, user: User, share_id: int) -> dict:
 
 
 # ---------- 访客侧 ----------
-async def _fail_count(redis, token: str, ip: str) -> None:
-    """错码计数：token+IP 维度，5 次锁 15 分钟（与登录爆破同参）。"""
+async def _fail_count(db, redis, token: str, ip: str) -> None:
+    """错码计数：token+IP 维度，5 次锁 15 分钟（与登录爆破同参）。锁定生成即发告警。"""
     settings = get_settings()
     key = f"share:fail:{token}:{ip}"
     count = await redis.incr(key)
@@ -140,6 +143,10 @@ async def _fail_count(redis, token: str, ip: str) -> None:
     if count >= settings.login_fail_threshold:
         ttl = min(60 * (2 ** (count - settings.login_fail_threshold)), settings.login_lock_max_seconds)
         await redis.set(f"share:lock:{token}:{ip}", "1", ex=ttl)
+        from app.services.alert_service import emit_alert
+
+        await emit_alert(db, "SHARE_CODE_BRUTE_FORCE",
+                         f"分享 {token[:8]}…（IP {ip}）第 {count} 次错码，锁定 {ttl}s")
 
 
 async def auth_share(
@@ -148,6 +155,9 @@ async def auth_share(
 ) -> dict:
     lock_key = f"share:lock:{token}:{ip}"
     if await redis.exists(lock_key):
+        from app.services.alert_service import emit_alert
+
+        await emit_alert(db, "SHARE_CODE_BRUTE_FORCE", f"分享 {token[:8]}…（IP {ip}）触发提取码锁定")
         raise BizError(ErrorCode.LOGIN_LOCKED, message="尝试次数过多，请稍后再试")
 
     share = (await db.execute(select(Share).where(Share.share_token == token))).scalar_one_or_none()
@@ -159,7 +169,7 @@ async def auth_share(
         raise BizError(ErrorCode.SHARE_NOT_FOUND)
 
     if not verify_password(extract_code, share.extract_code_hash):
-        await _fail_count(redis, token, ip)
+        await _fail_count(db, redis, token, ip)
         raise BizError(ErrorCode.EXTRACT_CODE_WRONG)
 
     await redis.delete(f"share:fail:{token}:{ip}")

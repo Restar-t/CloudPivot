@@ -52,7 +52,14 @@ def _check_extension(filename: str) -> None:
         raise BizError(ErrorCode.TYPE_NOT_ALLOWED, data={"extension": ext, "allowed": sorted(settings.upload_type_whitelist_set)})
 
 
-async def _resolve_parent(db: AsyncSession, user: User, parent_id: int) -> tuple[Space, UserFile | None]:
+async def _resolve_parent(db: AsyncSession, user: User, parent_id: int,
+                          space_id: int | None = None) -> tuple[Space, UserFile | None]:
+    from app.services.permission import resolve_space
+
+    if parent_id == ROOT_PARENT_ID and space_id is not None:
+        space = await resolve_space(db, user.id, space_id)
+        space_id_var.set(space.id)
+        return space, None
     if parent_id == ROOT_PARENT_ID:
         space = await get_personal_space(db, user.id)
         space_id_var.set(space.id)
@@ -98,12 +105,13 @@ async def upload_file(
     user: User,
     parent_id: int,
     upload: UploadFile,
+    space_id: int | None = None,
 ) -> UploadResult:
     settings = get_settings()
     validate_filename(upload.filename or "")
     _check_extension(upload.filename)
 
-    space, parent = await _resolve_parent(db, user, parent_id)
+    space, parent = await _resolve_parent(db, user, parent_id, space_id)
     await ensure_role(db, user.id, space.id, ROLE_EDITOR)
     if parent is not None and parent.status != FILE_STATUS_NORMAL:
         raise BizError(ErrorCode.NOT_FOUND)
@@ -165,6 +173,12 @@ async def upload_file(
         db.add(OperationLog(
             user_id=user.id, action=ACTION_UPLOAD, target_type="file", target_id=file.id,
             detail=f"name={upload.filename} size={size} version_no=1 object={obj.id} reused={not new_object}",
+        ))
+        from app.models.upload import EVENT_FILE_CREATED, EVENT_VERSION_CREATED, Outbox
+
+        db.add(Outbox(
+            event_type=EVENT_VERSION_CREATED,  # 单请求直传也可能为同名新版本场景之外的 v1——统一按 version.created
+            payload=f'{{"file_id": {file.id}, "version_id": {version.id}}}',
         ))
         await db.commit()
     except BizError:
@@ -289,6 +303,10 @@ async def trash_file(db: AsyncSession, user: User, file_id: int) -> dict:
         user_id=user.id, action=ACTION_DELETE, target_type="file" if not file.is_folder else "folder",
         target_id=file.id, detail=f"name={file.name} trashed_rows={count}",
     ))
+    from app.models.upload import EVENT_FILE_TRASHED, Outbox
+
+    db.add(Outbox(event_type=EVENT_FILE_TRASHED,
+                  payload=f'{{"file_id": {file.id}, "version_id": {file.current_version_id or 0}}}'))
     await db.commit()
     logger.info(
         "file trashed",

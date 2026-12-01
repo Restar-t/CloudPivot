@@ -5,7 +5,7 @@ from fastapi.responses import StreamingResponse
 
 from app.core.errors import BizError, ErrorCode
 from app.core.response import ApiRoute
-from app.deps import CurrentUser, DB, StorageDep
+from app.deps import CurrentUser, DB, RedisDep, StorageDep
 from app.schemas.file import (
     BatchOpOut,
     CopyRequest,
@@ -16,7 +16,7 @@ from app.schemas.file import (
     RenameRequest,
     UploadOut,
 )
-from app.services import file_ops_service, file_service, folder_service, preview_service, version_service, zip_service
+from app.services import file_ops_service, file_service, folder_service, preview_service, rate_limit, version_service, zip_service
 
 router = APIRouter(route_class=ApiRoute, prefix="/files", tags=["files"])
 
@@ -30,10 +30,13 @@ async def rename(file_id: int, body: RenameRequest, user: CurrentUser, db: DB) -
 async def upload(
     parent_id: int = 0, user: CurrentUser = None, db: DB = None,
     storage: StorageDep = None, request: Request = None,
+    space_id: int | None = Query(default=None),
 ) -> UploadOut:
     """multipart 单请求上传。parent_id 取表单字段或查询参数（默认 0=空间根）。"""
     form = await request.form()
     raw_parent = form.get("parent_id", parent_id)
+    if "space_id" in form:
+        space_id = int(form["space_id"])
     try:
         parent_id_val = int(raw_parent)
     except (TypeError, ValueError):
@@ -41,7 +44,8 @@ async def upload(
     upload_file = form.get("file")
     if upload_file is None or isinstance(upload_file, str):
         raise BizError(ErrorCode.BAD_REQUEST, message="缺少文件字段 file")
-    result = await file_service.upload_file(db, storage, user, parent_id_val, upload_file)
+    result = await file_service.upload_file(db, storage, user, parent_id_val, upload_file,
+                                            space_id=space_id)
     return UploadOut(
         **result.file.model_dump(),
         version_no=result.version_no,
@@ -51,9 +55,21 @@ async def upload(
 
 
 @router.get("/{file_id}/download")
-async def download(file_id: int, request: Request, user: CurrentUser, db: DB, storage: StorageDep):
+async def download(
+    file_id: int, request: Request, user: CurrentUser, db: DB, storage: StorageDep, redis: RedisDep
+):
     file, obj, version, etag = await file_service.download_file(db, storage, user, file_id)
     size = int(obj.size)
+
+    # 用户级限速：按请求字节数预扣令牌（关闭时直通）
+    range_header = request.headers.get("Range")
+    want = size
+    if range_header:
+        parsed0 = file_service.parse_range_header(range_header, size)
+        if isinstance(parsed0, tuple):
+            want = parsed0[1]
+    if not await rate_limit.consume_bytes(redis, f"user:{user.id}", want):
+        raise BizError(ErrorCode.RATE_LIMITED, data={"bytes": want})
 
     base_headers = {
         "Accept-Ranges": "bytes",
@@ -63,7 +79,6 @@ async def download(file_id: int, request: Request, user: CurrentUser, db: DB, st
         "Content-Disposition": file_service.content_disposition(file.name),
     }
 
-    range_header = request.headers.get("Range")
     if_range = request.headers.get("If-Range")
     if range_header:
         # If-Range：校验不过（内容已变）→ 忽略 Range，按 200 全量返回
@@ -91,6 +106,32 @@ async def download(file_id: int, request: Request, user: CurrentUser, db: DB, st
     return StreamingResponse(
         file_service.iter_object(storage, obj, 0, size),
         status_code=200, media_type="application/octet-stream", headers=headers,
+    )
+
+
+@router.get("/{file_id}/thumbnail")
+async def thumbnail(file_id: int, user: CurrentUser, db: DB, storage: StorageDep):
+    """缩略图（M8.1）：当前版本的异步产物；未生成 → 404（前端回退预览）。"""
+    file, _obj, _version, _etag = await file_service.download_file(db, storage, user, file_id)
+    from app.services.async_tasks import thumb_key
+
+    key = thumb_key(file.current_version_id)
+    try:
+        await storage.stat(storage.bucket_candidate, key)
+    except Exception:
+        raise BizError(ErrorCode.NOT_FOUND, message="缩略图生成中")
+
+    async def stream():
+        async for chunk in storage.get_range(storage.bucket_candidate, key):
+            yield chunk
+
+    return StreamingResponse(
+        stream(), status_code=200, media_type="image/png",
+        headers={
+            "Cache-Control": "private, max-age=3600",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+        },
     )
 
 
@@ -181,7 +222,7 @@ async def batch_delete(body: IdsRequest, user: CurrentUser, db: DB) -> BatchOpOu
 
 @router.get("/zip")
 async def zip_download(
-    ids: str, request: Request, user: CurrentUser, db: DB, storage: StorageDep
+    ids: str, request: Request, user: CurrentUser, db: DB, storage: StorageDep, redis: RedisDep
 ):
     """批量打包下载：ids=逗号分隔文件 id；逐文件鉴权预校验后流式输出。"""
     try:
@@ -189,6 +230,8 @@ async def zip_download(
     except ValueError:
         raise BizError(ErrorCode.BAD_REQUEST, message="ids 必须为逗号分隔的文件 id")
     plan = await zip_service.build_plan(db, user, file_ids)
+    if not await rate_limit.consume_bytes(redis, f"user:{user.id}", plan.total_bytes):
+        raise BizError(ErrorCode.RATE_LIMITED, data={"bytes": plan.total_bytes})
     filename = "批量下载.zip"
     headers = {
         "Content-Disposition": file_service.content_disposition(filename),
@@ -205,12 +248,14 @@ async def zip_download(
 async def search(
     q: str = Query(default="", max_length=100),
     user: CurrentUser = None, db: DB = None,
+    scope: str = Query(default="all", pattern="^(name|all)$"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     sort: str = Query(default="name", pattern="^(name|size|uploaded_at)$"),
     order: str = Query(default="asc", pattern="^(asc|desc)$"),
 ) -> PageOut:
-    rows, total = await file_ops_service.search_files(db, user, q.strip(), page, page_size, sort, order)
+    rows, total = await file_ops_service.search_files(db, user, q.strip(), page, page_size, sort, order,
+                                                      content=scope == "all")
     return PageOut(
         items=[FileItemOut.model_validate(r) for r in rows],
         total=total, page=page, page_size=page_size,

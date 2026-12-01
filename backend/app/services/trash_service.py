@@ -121,6 +121,10 @@ async def restore(db: AsyncSession, user: User, file_id: int) -> dict:
         user_id=user.id, action="restore", target_type="folder" if row.is_folder else "file",
         target_id=row.id, detail=f"name={row.name} rows={restored} to_parent={target_parent}",
     ))
+    from app.models.upload import EVENT_FILE_RESTORED, Outbox
+
+    db.add(Outbox(event_type=EVENT_FILE_RESTORED,
+                  payload=f'{{"file_id": {row.id}, "version_id": {row.current_version_id or 0}}}'))
     await db.commit()
     logger.info("trash restored", extra={"action": "restore", "file_id": row.id, "rows": restored})
     return {"id": row.id, "name": row.name, "parent_id": target_parent, "restored_rows": restored}
@@ -168,6 +172,9 @@ async def purge(db: AsyncSession, storage, user: User, file_id: int) -> dict:
         user_id=user.id, action=ACTION_DELETE, target_type="purge",
         target_id=row.id, detail=f"name={row.name} files={released['files']} bytes={released['bytes']} objects_purged={len(released['purged_objects'])}",
     ))
+    from app.models.upload import EVENT_FILE_DELETED, Outbox
+
+    db.add(Outbox(event_type=EVENT_FILE_DELETED, payload=f'{{"file_id": {row.id}}}'))
     await db.commit()
 
     # 事务提交后再物理删 MinIO；成功 → 行转 DELETED（保留）；失败 → 留 DELETING 由对账重试

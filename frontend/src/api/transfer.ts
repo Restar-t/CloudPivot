@@ -136,8 +136,11 @@ export function initUpload(payload: {
   size: number;
   parent_id: number;
   declared_sha256: string;
+  space_id?: number;
 }): Promise<UploadInitResult> {
-  return request.post("/uploads/init", payload);
+  return request.post("/uploads/init", payload, {
+    params: payload.space_id ? { space_id: payload.space_id } : {},
+  });
 }
 
 /** 上传单分片：原始字节 + 声明校验和。 */

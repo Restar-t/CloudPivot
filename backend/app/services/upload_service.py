@@ -62,7 +62,7 @@ def _expected_part_size(size: int, chunk_size: int, part_no: int, chunk_count: i
 # ---------- init ----------
 async def init_upload(
     db: AsyncSession, user: User, parent_id: int, file_name: str, size: int,
-    declared_sha256: str | None,
+    declared_sha256: str | None, space_id: int | None = None,
 ) -> dict:
     from app.core.filename import validate_filename
     from app.services.file_service import _check_extension  # 入口白名单复用
@@ -80,7 +80,9 @@ async def init_upload(
     if declared_sha256:
         instant = await _instant_hit(db, user.id, declared_sha256, size)
 
-    space = await get_personal_space(db, user.id)
+    from app.services.permission import resolve_space
+
+    space = await resolve_space(db, user.id, space_id)
     await ensure_role(db, user.id, space.id, ROLE_EDITOR)
     space_id_var.set(space.id)
 

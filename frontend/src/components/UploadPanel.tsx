@@ -12,6 +12,7 @@ export interface UploadTask {
   uid: string;
   file: File;
   parentId: number;
+  spaceId?: number;
 }
 
 interface ItemState {
@@ -34,7 +35,7 @@ const PART_CONCURRENCY = 4; // 与后端配置一致（CODING_PLAN §7）
 const PART_RETRY = 3;
 
 const fileKey = (task: UploadTask) =>
-  `${task.parentId}:${task.file.name}:${task.file.size}:${task.file.lastModified}`;
+  `${task.spaceId ?? 0}:${task.parentId}:${task.file.name}:${task.file.size}:${task.file.lastModified}`;
 
 const loadStored = (key: string): { uploadId: string; sha: string } | null => {
   try {
@@ -90,6 +91,7 @@ export default function UploadPanel({ queue, onFinished, onRemove }: Props) {
       const init = await initUpload({
         file_name: task.file.name, size: task.file.size,
         parent_id: task.parentId, declared_sha256: sha,
+        space_id: task.spaceId,
       });
       if (init.instant) {
         // 秒传：服务端已建好版本

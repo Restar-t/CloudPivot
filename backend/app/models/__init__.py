@@ -11,6 +11,7 @@ from app.models.operation_log import (
 )
 from app.models.quota_usage import QuotaUsage
 from app.models.refresh_session import RefreshSession
+from app.models.search_alert import Alert, FileIndex
 from app.models.share import SHARE_STATUS_ACTIVE, SHARE_STATUS_CANCELLED, Share, ShareSession
 from app.models.space import ROLE_ADMIN, ROLE_EDITOR, ROLE_OWNER, ROLE_VIEWER, Space, SpaceMember
 from app.models.upload import (
@@ -43,6 +44,7 @@ __all__ = [
     "StorageObject", "OBJECT_STATUS_ACTIVE", "OBJECT_STATUS_DELETING", "OBJECT_STATUS_DELETED",
     "FileVersion", "QuotaUsage", "OperationLog",
     "Share", "ShareSession", "SHARE_STATUS_ACTIVE", "SHARE_STATUS_CANCELLED",
+    "FileIndex", "Alert",
     "UploadTask", "UploadPart", "Outbox",
     "TASK_CREATED", "TASK_UPLOADING", "TASK_VERIFYING", "TASK_COMPLETED",
     "TASK_CANCELLED", "TASK_EXPIRED", "TASK_FAILED", "TERMINAL_STATES",

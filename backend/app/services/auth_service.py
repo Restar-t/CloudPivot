@@ -98,6 +98,9 @@ async def login(db: AsyncSession, redis: Redis, username: str, password: str, ip
 
     if await redis.exists(_lock_key(username, ip)):
         await _write_login_log(db, username, ip, RESULT_LOCKED, "locked window")
+        from app.services.alert_service import emit_alert
+
+        await emit_alert(db, "LOGIN_BRUTE_FORCE", f"账号 {username}（IP {ip}）触发登录锁定")
         raise BizError(ErrorCode.LOGIN_LOCKED)
 
     user = (
@@ -106,7 +109,7 @@ async def login(db: AsyncSession, redis: Redis, username: str, password: str, ip
 
     ok = verify_password(password, user.password_hash) if user else (dummy_verify(password) or False)
     if not user or not ok or not user.is_active:
-        await _register_login_failure(redis, username, ip, settings.login_fail_threshold,
+        await _register_login_failure(db, redis, username, ip, settings.login_fail_threshold,
                                       settings.login_fail_window_seconds,
                                       settings.login_lock_max_seconds)
         await _write_login_log(db, username, ip, RESULT_FAILED,
@@ -122,9 +125,11 @@ async def login(db: AsyncSession, redis: Redis, username: str, password: str, ip
 
 
 async def _register_login_failure(
-    redis: Redis, username: str, ip: str, threshold: int, window: int, lock_max: int
+    db: AsyncSession, redis: Redis, username: str, ip: str,
+    threshold: int, window: int, lock_max: int,
 ) -> None:
-    """失败计数；达到阈值后按超额次数指数退避锁定（60s 起、封顶 lock_max）。"""
+    """失败计数；达到阈值后按超额次数指数退避锁定（60s 起、封顶 lock_max）。
+    锁定生成即发告警（M8.4）。"""
     key = _fail_key(username, ip)
     count = await redis.incr(key)
     if count == 1:
@@ -132,6 +137,10 @@ async def _register_login_failure(
     if count >= threshold:
         ttl = min(60 * (2 ** (count - threshold)), lock_max)
         await redis.set(_lock_key(username, ip), "1", ex=ttl)
+        from app.services.alert_service import emit_alert
+
+        await emit_alert(db, "LOGIN_BRUTE_FORCE",
+                         f"账号 {username}（IP {ip}）第 {count} 次失败，锁定 {ttl}s")
         logger.warning(
             "login locked",
             extra={"action": "login_lock", "target": username, "count": count, "ttl": ttl},

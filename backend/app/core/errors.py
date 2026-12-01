@@ -59,6 +59,7 @@ class ErrorCode(IntEnum):
     ROUTE_NOT_FOUND = 9002       # 路由不存在
     METHOD_NOT_ALLOWED = 9003    # 方法不允许
     DEPENDENCY_UNAVAILABLE = 9004  # 依赖服务不可用
+    RATE_LIMITED = 9005           # 下载额度暂耗尽（429）
     INTERNAL = 9999              # 未预期内部错误
 
 
@@ -90,6 +91,7 @@ _MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.ROUTE_NOT_FOUND: "请求的资源不存在",
     ErrorCode.METHOD_NOT_ALLOWED: "请求方法不被允许",
     ErrorCode.DEPENDENCY_UNAVAILABLE: "服务暂不可用，请稍后重试",
+    ErrorCode.RATE_LIMITED: "下载额度暂耗尽，请稍后重试",
     ErrorCode.INTERNAL: "服务内部错误",
 }
 
@@ -120,6 +122,7 @@ _HTTP_STATUS: dict[ErrorCode, int] = {
     ErrorCode.ROUTE_NOT_FOUND: 404,
     ErrorCode.METHOD_NOT_ALLOWED: 405,
     ErrorCode.DEPENDENCY_UNAVAILABLE: 503,
+    ErrorCode.RATE_LIMITED: 429,
     ErrorCode.INTERNAL: 500,
 }
 

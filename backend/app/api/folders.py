@@ -15,8 +15,11 @@ router = APIRouter(route_class=ApiRoute, prefix="/folders", tags=["folders"])
 
 
 @router.post("")
-async def create_folder(body: CreateFolderRequest, user: CurrentUser, db: DB) -> FileItemOut:
-    return await folder_service.create_folder(db, user, body.parent_id, body.name)
+async def create_folder(
+    body: CreateFolderRequest, user: CurrentUser, db: DB,
+    space_id: int | None = Query(default=None),
+) -> FileItemOut:
+    return await folder_service.create_folder(db, user, body.parent_id, body.name, space_id)
 
 
 @router.get("/{folder_id}/children")
@@ -29,9 +32,10 @@ async def list_children(
     sort: str = Query(default="name", pattern="^(name|size|uploaded_at)$"),
     order: str = Query(default="asc", pattern="^(asc|desc)$"),
     folder_only: bool = Query(default=False, description="仅返回文件夹（目录树选择器用）"),
+    space_id: int | None = Query(default=None),
 ) -> PageOut:
     items, total = await folder_service.list_children(
-        db, user, folder_id, page, page_size, sort, order
+        db, user, folder_id, page, page_size, sort, order, space_id
     )
     if folder_only:
         items = [i for i in items if i.is_folder]
@@ -41,6 +45,7 @@ async def list_children(
 
 
 @router.get("/{folder_id}/path")
-async def get_path(folder_id: int, user: CurrentUser, db: DB) -> PathOut:
-    chain = await folder_service.get_path(db, user, folder_id)
+async def get_path(folder_id: int, user: CurrentUser, db: DB,
+                   space_id: int | None = Query(default=None)) -> PathOut:
+    chain = await folder_service.get_path(db, user, folder_id, space_id)
     return PathOut(items=[{"id": c["id"], "name": c["name"]} for c in chain])

@@ -10,6 +10,7 @@ import {
   Modal,
   Popconfirm,
   Progress,
+  Select,
   Space,
   Table,
   Tooltip,
@@ -43,7 +44,9 @@ import ShareDialog from "../components/ShareDialog";
 import VersionModal from "../components/VersionModal";
 import PreviewModal from "../components/PreviewModal";
 import MoveCopyDialog from "../components/MoveCopyDialog";
+import MembersDialog from "../components/MembersDialog";
 import { batchDelete } from "../api/files";
+import { createSpace, listSpaces, type SpaceItem } from "../api/spaces";
 import { downloadZip } from "../api/transfer";
 import { fileKind, formatBytes, formatDateTime } from "../utils/format";
 
@@ -84,14 +87,18 @@ export default function Files() {
   const [shareFile, setShareFile] = useState<FileItem | null>(null);
   const [previewFile, setPreviewFile] = useState<FileItem | null>(null);
   const [versionFile, setVersionFile] = useState<FileItem | null>(null);
+  const [spaces, setSpaces] = useState<SpaceItem[]>([]);
+  const [currentSpaceId, setCurrentSpaceId] = useState<number | null>(null);
+  const [membersOpen, setMembersOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await listChildren(currentId, { page, page_size: pageSize, sort, order });
+      const data = await listChildren(currentId, { page, page_size: pageSize, sort, order, space_id: currentSpaceId ?? undefined });
+      setPath(await getPath(currentId, currentSpaceId ?? undefined));
       setItems(data.items);
       setTotal(data.total);
-      setPath(await getPath(currentId));
+
     } catch {
       // 拦截器已提示错误；保持旧数据
     } finally {
@@ -117,6 +124,13 @@ export default function Files() {
 
   useEffect(() => {
     void loadQuota();
+    void (async () => {
+      try {
+        setSpaces(await listSpaces());
+      } catch {
+        // 拦截器已提示
+      }
+    })();
   }, [loadQuota]);
 
   // ---------- M3：上传 / 下载 / 删除 ----------
@@ -207,7 +221,7 @@ export default function Files() {
   const onCreate = async ({ name }: { name: string }) => {
     setCreateLoading(true);
     try {
-      await createFolder(currentId, name.trim());
+      await createFolder(currentId, name.trim(), currentSpaceId ?? undefined);
       message.success(`已创建文件夹「${name.trim()}」`);
       setCreateOpen(false);
       createForm.resetFields();
@@ -269,6 +283,37 @@ export default function Files() {
             allowClear
             onSearch={(v) => navigate(v.trim() ? `/search?q=${encodeURIComponent(v.trim())}` : "/search")}
           />
+          <Select
+            value={currentSpaceId ?? spaces[0]?.id ?? 0}
+            onChange={(v) => { setCurrentSpaceId(v === spaces[0]?.id ? null : v); setSelectedIds([]); }}
+            style={{ minWidth: 150 }}
+            options={spaces.map((sp) => ({
+              value: sp.id,
+              label: `${sp.type === "PERSONAL" ? "个人" : "团队"}：${sp.name}（${sp.role}）`,
+            }))}
+          />
+          {(() => {
+            const cur = spaces.find((sp) => sp.id === (currentSpaceId ?? spaces[0]?.id));
+            return cur && cur.type === "TEAM" && (cur.role === "OWNER" || cur.role === "ADMIN") ? (
+              <Button onClick={() => setMembersOpen(true)}>成员</Button>
+            ) : null;
+          })()}
+          <Button
+            onClick={async () => {
+              const name = window.prompt("新团队空间名称（可跳过直接使用上方切换器建个人同款）");
+              if (name && name.trim()) {
+                try {
+                  const sp = await createSpace(name.trim());
+                  message.success(`团队空间「${sp.name}」已创建`);
+                  setSpaces(await listSpaces());
+                } catch {
+                  // 拦截器已提示
+                }
+              }
+            }}
+          >
+            建团队空间
+          </Button>
           {quota && (
             <Tooltip
               title={`已用 ${formatBytes(quota.used_bytes)} / 总量 ${formatBytes(quota.quota_bytes)}，剩余 ${formatBytes(quota.remaining_bytes)}`}
@@ -491,6 +536,14 @@ export default function Files() {
         onDone={() => void onMoveCopyDone()}
       />
 
+      <MembersDialog
+        open={membersOpen}
+        space={(() => {
+          const sp = spaces.find((x) => x.id === (currentSpaceId ?? spaces[0]?.id));
+          return sp ? { id: sp.id, name: sp.name } : null;
+        })()}
+        onClose={() => setMembersOpen(false)}
+      />
       <VersionModal
         open={versionFile !== null}
         file={versionFile}
