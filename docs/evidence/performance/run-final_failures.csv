@@ -1,0 +1,2 @@
+Method,Name,Error,Occurrences
+POST,/api/files/upload[seed],HTTPError('409 Client Error: Conflict for url: /api/files/upload[seed]'),10

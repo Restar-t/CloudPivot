@@ -185,7 +185,9 @@ async def _collect_orphan_candidates(db, storage) -> int:
             continue
         if any(key.startswith(p) for p in active_prefixes):
             continue
-        lm = last_modified or now
+        # MinIO 返回带时区的 aware datetime，统一转 naive 再比较
+        lm = (last_modified.replace(tzinfo=None) if last_modified and last_modified.tzinfo
+              else (last_modified or now))
         if now - lm < grace:
             continue
         try:
