@@ -18,7 +18,7 @@ export interface MemberItem {
 }
 
 export function listSpaces(): Promise<SpaceItem[]> {
-  return request.get("/spaces");
+  return request.get("/spaces").then((data) => (data as unknown as { items: SpaceItem[] }).items);
 }
 
 export function createSpace(name: string): Promise<SpaceItem> {
@@ -42,6 +42,10 @@ export function removeMember(spaceId: number, userId: number): Promise<{ removed
 }
 
 // ---------- 告警 ----------
+export function alertAccess(): Promise<{ allowed: boolean }> {
+  return request.get("/alerts/access");
+}
+
 export interface AlertItem {
   id: number;
   type: string;

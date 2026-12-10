@@ -9,6 +9,7 @@ import Search from "./pages/Search";
 import Trash from "./pages/Trash";
 import MyShares from "./pages/MyShares";
 import PublicShare from "./pages/PublicShare";
+import Alerts from "./pages/Alerts";
 
 export default function App() {
   return (
@@ -24,6 +25,7 @@ export default function App() {
           <Route path="/trash" element={<Trash />} />
           <Route path="/shares" element={<MyShares />} />
           <Route path="/system" element={<Home />} />
+          <Route path="/alerts" element={<Alerts />} />
         </Route>
       </Route>
     </Routes>

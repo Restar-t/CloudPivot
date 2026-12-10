@@ -1,12 +1,10 @@
 import { useState } from "react";
 import { useParams } from "react-router-dom";
 import {
-  Alert,
   Button,
   Card,
   Input,
   Space,
-  Spin,
   Typography,
   message,
 } from "antd";
@@ -38,21 +36,21 @@ export default function PublicShare() {
 
   const previewInline = () => {
     // 新标签打开预览（inline 响应带 CSP，浏览器按 Content-Type 渲染）
-    window.open(pvUrl, "_blank");
-    message.info("已在新标签页打开预览；若类型不支持预览，将自动转为下载");
+    window.open(pvUrl, "_blank", "noopener,noreferrer");
+
   };
 
   return (
-    <div style={{ minHeight: "100vh", background: "linear-gradient(135deg,#f5f7fa,#e4e9f2)", padding: "48px 16px" }}>
-      <Card style={{ maxWidth: 560, margin: "0 auto" }} title={<Space><FileOutlined /> 文件分享</Space>}>
+    <div className="auth-page">
+      <Card className="auth-card" title={<Space><FileOutlined /> 文件分享</Space>}>
         {!authed ? (
           <Space direction="vertical" size="middle" style={{ width: "100%" }}>
             <Typography.Text type="secondary">
-              该文件通过链接分享，输入提取码即可预览或下载（无需登录）。
+              输入提取码查看文件。
             </Typography.Text>
             <Input
               size="large"
-              placeholder="提取码"
+              placeholder="提取码" aria-label="提取码"
               value={code}
               onChange={(e) => setCode(e.target.value)}
               onPressEnter={() => void submit()}
@@ -65,7 +63,6 @@ export default function PublicShare() {
           </Space>
         ) : (
           <Space direction="vertical" size="middle" style={{ width: "100%" }}>
-            <Alert type="success" showIcon message="验证通过" />
             <div>
               <Typography.Title level={4} style={{ margin: 0, wordBreak: "break-all" }}>
                 {authed.file.name}
@@ -82,11 +79,10 @@ export default function PublicShare() {
               <Button onClick={previewInline}>在线预览</Button>
             </Space>
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              下载次数按访问会话计算；分享被取消或文件删除后，本页访问立即失效。
+              分享取消后，链接失效。
             </Typography.Text>
           </Space>
         )}
-        {loading && <Spin style={{ marginTop: 16 }} />}
       </Card>
     </div>
   );

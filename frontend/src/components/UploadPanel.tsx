@@ -52,17 +52,35 @@ const store = (key: string, v: { uploadId: string; sha: string } | null) => {
 /** 分片上传面板（M6.9）：Worker 哈希 → init（秒传即时完成）→ 并发分片（断点续传/单片重试）→ complete。 */
 export default function UploadPanel({ queue, onFinished, onRemove }: Props) {
   const [items, setItems] = useState<Record<string, ItemState>>({});
-  const itemsRef = useRef(items);
-  itemsRef.current = items;
   const aborts = useRef<Record<string, AbortController>>({});
   const cancelled = useRef<Set<string>>(new Set());
+  const running = useRef<Set<string>>(new Set());
 
   const update = (uid: string, patch: Partial<ItemState>) =>
     setItems((prev) => ({ ...prev, [uid]: { ...prev[uid], ...patch } }));
 
   const start = async (task: UploadTask) => {
+    if (running.current.has(task.uid)) return;
+    running.current.add(task.uid);
+    cancelled.current.delete(task.uid);
+    update(task.uid, { task, status: "hashing", error: undefined });
+    try {
+      await runUpload(task);
+    } catch (e) {
+      update(task.uid, {
+        status: "error", phaseLabel: "上传未完成",
+        error: (e as Error).message || "上传失败，请重试",
+      });
+    } finally {
+      delete aborts.current[task.uid];
+      running.current.delete(task.uid);
+      if (running.current.size === 0) onFinished();
+    }
+  };
+
+  const runUpload = async (task: UploadTask) => {
     const key = fileKey(task);
-    update(task.uid, { status: "hashing", phaseLabel: "计算 SHA-256…", percent: 0 });
+    update(task.uid, { status: "hashing", phaseLabel: "准备中…", percent: 0 });
 
     // ① 哈希（Web Worker）
     const sha = await hashFile(task.file, (p) =>
@@ -95,9 +113,8 @@ export default function UploadPanel({ queue, onFinished, onRemove }: Props) {
       });
       if (init.instant) {
         // 秒传：服务端已建好版本
-        update(task.uid, { status: "done", percent: 100, phaseLabel: "秒传完成（服务端已有相同内容）" });
-        message.success(`「${task.file.name}」秒传成功（未上传字节）`);
-        finishIfIdle(task.uid);
+        update(task.uid, { status: "done", percent: 100, phaseLabel: "已完成" });
+        message.success(`「${task.file.name}」上传成功`);
         return;
       }
       uploadId = init.upload_id!;
@@ -119,10 +136,12 @@ export default function UploadPanel({ queue, onFinished, onRemove }: Props) {
 
     // ③ 并发分片（限流 4），单片重试 3 次
     let cursor = 0;
-    let sentBytes = 0;
+    let sentBytes = task.file.size - missing.reduce((sum, n) =>
+      sum + Math.min(chunkSize, task.file.size - (n - 1) * chunkSize), 0);
+    let uploadError: Error | undefined;
     const totalBytes = task.file.size;
     const workers = Array.from({ length: Math.min(PART_CONCURRENCY, missing.length || 1) }, async () => {
-      while (cursor < missing.length && !cancelled.current.has(task.uid)) {
+      while (cursor < missing.length && !cancelled.current.has(task.uid) && !uploadError) {
         const partNo = missing[cursor++];
         const start = (partNo - 1) * chunkSize;
         const blob = task.file.slice(start, start + chunkSize);
@@ -133,16 +152,16 @@ export default function UploadPanel({ queue, onFinished, onRemove }: Props) {
           try {
             await putPart(uploadId!, partNo, blob, partSha, controller.signal);
             sentBytes += blob.size;
-            const pct = HASH_WEIGHT + Math.min(99, Math.round((sentBytes / totalBytes) * (100 - HASH_WEIGHT)));
+            const pct = Math.min(99, HASH_WEIGHT + Math.round((sentBytes / totalBytes) * (100 - HASH_WEIGHT)));
             update(task.uid, { percent: pct });
             break;
           } catch (e) {
             if ((e as { code?: number }).code === 3003 || (e as { code?: number }).code === 3004) {
-              update(task.uid, { status: "error", error: (e as Error).message });
+              uploadError = e as Error;
               return;
             }
             if (attempt === PART_RETRY - 1) {
-              update(task.uid, { status: "error", error: `分片 ${partNo} 上传失败（已重试 3 次）` });
+              uploadError = new Error(`分片 ${partNo} 上传失败（已尝试 3 次），可重试续传`);
               return;
             }
             await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
@@ -152,19 +171,20 @@ export default function UploadPanel({ queue, onFinished, onRemove }: Props) {
     });
     await Promise.all(workers);
     if (cancelled.current.has(task.uid)) {
-      await cancelUpload(uploadId!).catch(() => undefined);
+      await cancelUpload(uploadId!);
       store(key, null);
-      update(task.uid, { status: "cancelled", phaseLabel: "已取消，预留空间已释放" });
-      finishIfIdle(task.uid);
+      update(task.uid, { status: "cancelled", phaseLabel: "已取消" });
       return;
     }
 
+    if (uploadError) throw uploadError;
+
     // ④ complete（失败可重试：任务保留）
     try {
-      const r = await completeUpload(uploadId!);
+      await completeUpload(uploadId!);
       store(key, null);
       update(task.uid, { status: "done", percent: 100, phaseLabel: "" });
-      message.success(`「${task.file.name}」上传成功（v${r.version_no}）`);
+      message.success(`「${task.file.name}」上传成功`);
     } catch (e) {
       const err = e as { code?: number; message?: string };
       if (err.code === 3004) {
@@ -176,17 +196,7 @@ export default function UploadPanel({ queue, onFinished, onRemove }: Props) {
       } else {
         update(task.uid, { status: "error", error: err.message || "完成失败" });
       }
-    } finally {
-      delete aborts.current[task.uid];
-      finishIfIdle(task.uid);
     }
-  };
-
-  const finishIfIdle = (uid: string) => {
-    const othersRunning = Object.entries(itemsRef.current).some(
-      ([k, s]) => k !== uid && (s.status === "uploading" || s.status === "hashing"),
-    );
-    if (!othersRunning) onFinished();
   };
 
   useEffect(() => {
@@ -210,7 +220,7 @@ export default function UploadPanel({ queue, onFinished, onRemove }: Props) {
   if (queue.length === 0) return null;
 
   return (
-    <div style={{ border: "1px solid #f0f0f0", borderRadius: 8, padding: 12, marginBottom: 12, background: "#fafafa" }}>
+    <div className="upload-panel" aria-label="上传任务" aria-live="polite">
       {queue.map((task) => {
         const st = items[task.uid];
         if (!st) return null;
@@ -220,7 +230,7 @@ export default function UploadPanel({ queue, onFinished, onRemove }: Props) {
               <Typography.Text ellipsis style={{ flex: 1 }} title={task.file.name}>
                 {task.file.name}
                 <Typography.Text type="secondary" style={{ marginLeft: 8, fontSize: 12 }}>
-                  {formatBytes(task.file.size)} · {st.phaseLabel}
+                  {formatBytes(task.file.size)}{st.phaseLabel ? ` · ${st.phaseLabel}` : ""}
                 </Typography.Text>
               </Typography.Text>
               <span style={{ flexShrink: 0 }}>

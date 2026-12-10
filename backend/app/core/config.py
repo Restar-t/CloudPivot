@@ -64,6 +64,7 @@ class Settings(BaseSettings):
     login_fail_threshold: int = 5
     login_fail_window_seconds: int = 900
     login_lock_max_seconds: int = 1800
+    alert_admin_user_ids: str = ""  # 全局告警仅向显式配置的用户 ID 开放，逗号分隔
     password_hash_rounds: int = 12
 
     # ---------- 上传限制（M3 生效）----------

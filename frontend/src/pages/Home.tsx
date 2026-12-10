@@ -36,7 +36,7 @@ export default function Home() {
 
   return (
     <Card
-      title="系统健康状态"
+      title="系统状态"
       extra={
         <Button icon={<ReloadOutlined />} onClick={() => void refresh()} loading={loading}>
           刷新
@@ -50,7 +50,7 @@ export default function Home() {
               <Descriptions.Item label="整体状态">
                 <Badge
                   status={ok ? "success" : "error"}
-                  text={ok ? "正常（ok）" : "降级（degraded）"}
+                  text={ok ? "正常" : "部分服务异常"}
                 />
               </Descriptions.Item>
               {Object.entries(health.components).map(([key, value]) => (
@@ -69,12 +69,12 @@ export default function Home() {
               </Descriptions.Item>
             </Descriptions>
             <Typography.Text type="secondary">
-              每 10 秒自动刷新；此处直接读取后端 GET /api/health。
+              每 10 秒刷新
             </Typography.Text>
           </Space>
         ) : (
           <Typography.Text type="warning">
-            尚未获取到后端状态，请确认后端已启动（默认 http://127.0.0.1:8000）。
+            暂时无法连接服务，请稍后重试。
           </Typography.Text>
         )}
       </Spin>

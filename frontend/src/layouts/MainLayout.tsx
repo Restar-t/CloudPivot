@@ -1,17 +1,21 @@
-import { useState } from "react";
-import { Avatar, Button, Dropdown, Form, Input, Layout, Modal, Typography, message } from "antd";
+import { useEffect, useState } from "react";
+import { Button, Dropdown, Form, Input, Modal, message } from "antd";
 import {
-  CloudServerOutlined,
+  FolderOutlined,
+  SearchOutlined,
+  ShareAltOutlined,
+  DeleteOutlined,
+  MoreOutlined,
   KeyOutlined,
   LogoutOutlined,
   UserOutlined,
 } from "@ant-design/icons";
-import { Outlet, useLocation, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import type { MenuProps } from "antd";
 import { apiChangePassword, apiLogout } from "../api/auth";
 import { useAuthStore } from "../stores/auth";
+import { alertAccess } from "../api/spaces";
 
-const { Header, Content, Footer } = Layout;
 
 interface PasswordForm {
   old_password: string;
@@ -25,6 +29,15 @@ export default function MainLayout() {
   const location = useLocation();
   const { user, refreshToken, setTokens, clear } = useAuthStore();
   const [pwdOpen, setPwdOpen] = useState(false);
+  const [alertUserId, setAlertUserId] = useState<number | null>(null);
+  useEffect(() => {
+    let active = true;
+    setAlertUserId(null);
+    void alertAccess().then(({ allowed }) => {
+      if (active && allowed) setAlertUserId(user?.id ?? null);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [user?.id]);
   const [pwdLoading, setPwdLoading] = useState(false);
   const [form] = Form.useForm<PasswordForm>();
 
@@ -57,67 +70,36 @@ export default function MainLayout() {
   const items: MenuProps["items"] = [
     { key: "username", label: <span style={{ fontWeight: 600 }}>{user?.username}</span>, disabled: true },
     { type: "divider" },
+    { key: "system", label: "系统状态", onClick: () => navigate("/system") },
+    ...(alertUserId === user?.id ? [{ key: "alerts", label: "系统告警", onClick: () => navigate("/alerts") }] : []),
     { key: "password", icon: <KeyOutlined />, label: "修改密码", onClick: () => setPwdOpen(true) },
     { key: "logout", icon: <LogoutOutlined />, label: "退出登录", onClick: () => void onLogout() },
   ];
 
   return (
-    <Layout style={{ minHeight: "100%" }}>
-      <Header
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          background: "#001529",
-          paddingInline: 24,
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <CloudServerOutlined style={{ color: "#1677ff", fontSize: 22 }} />
-          <Typography.Title level={4} style={{ color: "#fff", margin: 0 }}>
-            网盘
-          </Typography.Title>
-          <nav style={{ marginLeft: 24, display: "flex", gap: 16 }}>
-            {[
-              { to: "/", label: "我的文件" },
-              { to: "/trash", label: "回收站" },
-              { to: "/shares", label: "我的分享" },
-              { to: "/system", label: "系统状态" },
-            ].map((item) => {
-              const active =
-                item.to === "/"
-                  ? location.pathname === "/" || location.pathname.startsWith("/folders")
-                  : location.pathname.startsWith(item.to);
-              return (
-                <span
-                  key={item.to}
-                  onClick={() => navigate(item.to)}
-                  style={{
-                    cursor: "pointer",
-                    color: active ? "#fff" : "rgba(255,255,255,0.65)",
-                    fontWeight: active ? 600 : 400,
-                  }}
-                >
-                  {item.label}
-                </span>
-              );
-            })}
-          </nav>
-        </div>
-        <Dropdown menu={{ items }} placement="bottomRight">
-          <span style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
-            <Avatar style={{ backgroundColor: "#1677ff" }} icon={<UserOutlined />} />
-            <span style={{ color: "rgba(255,255,255,0.85)" }}>{user?.username}</span>
-          </span>
+    <div className="app-shell">
+      <aside className="app-sidebar" aria-label="侧栏">
+        <NavLink to="/" className="app-brand">云枢<span className="brand-dot" /></NavLink>
+        <nav className="app-nav" aria-label="主导航">
+          {[
+            { to: "/", label: "文件", icon: <FolderOutlined /> },
+            { to: "/search", label: "搜索", icon: <SearchOutlined /> },
+            { to: "/shares", label: "分享", icon: <ShareAltOutlined /> },
+            { to: "/trash", label: "回收站", icon: <DeleteOutlined /> },
+          ].map((item) => (
+            <NavLink key={item.to} to={item.to} end={item.to === "/"}
+              className={({ isActive }) => `nav-link${isActive || (item.to === "/" && location.pathname.startsWith("/folders/")) ? " is-active" : ""}`}>
+              {item.icon}<span>{item.label}</span>
+            </NavLink>
+          ))}
+        </nav>
+        <Dropdown menu={{ items }} trigger={["click"]} placement="topLeft">
+          <button className="account-button" aria-label="账号菜单">
+            <UserOutlined /><span>{user?.username}</span><MoreOutlined />
+          </button>
         </Dropdown>
-      </Header>
-      <Content style={{ padding: 24, maxWidth: 1200, width: "100%", margin: "0 auto" }}>
-        <Outlet />
-      </Content>
-      <Footer style={{ textAlign: "center", color: "rgba(0,0,0,0.45)" }}>
-        netdisk · M1 认证阶段
-      </Footer>
-
+      </aside>
+      <main className="app-main" id="main-content"><Outlet /></main>
       <Modal
         title="修改密码"
         open={pwdOpen}
@@ -164,6 +146,6 @@ export default function MainLayout() {
           </Button>
         </Form>
       </Modal>
-    </Layout>
+    </div>
   );
 }

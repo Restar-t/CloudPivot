@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Button, Card, Empty, Table, Tag, Typography } from "antd";
+import { Alert, Button, Card, Empty, Table, Tag } from "antd";
 import { ReloadOutlined } from "@ant-design/icons";
 import { listAlerts, type AlertItem } from "../api/spaces";
 import { formatDateTime } from "../utils/format";
@@ -16,11 +16,16 @@ const TYPE_LABELS: Record<string, string> = {
 export default function Alerts() {
   const [items, setItems] = useState<AlertItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
+    setError("");
     try {
       setItems((await listAlerts()).items);
+    } catch {
+      setItems([]);
+      setError("告警加载失败，请确认拥有系统告警权限后重试。");
     } finally {
       setLoading(false);
     }
@@ -35,11 +40,9 @@ export default function Alerts() {
       title="告警"
       extra={<Button icon={<ReloadOutlined />} onClick={() => void load()}>刷新</Button>}
     >
-      <Typography.Paragraph type="secondary">
-        触发来源：登录/提取码爆破锁定、对账发现引用计数偏差（已自动修复）、被引用对象缺失（仅告警不掩盖）、
-        事件投递重试超限。
-      </Typography.Paragraph>
       <Table<AlertItem>
+        title={error ? () => <Alert type="error" showIcon message={error} /> : undefined}
+        scroll={{ x: 700 }}
         rowKey="id"
         loading={loading}
         dataSource={items}

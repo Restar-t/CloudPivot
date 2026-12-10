@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, Card, Form, Input, Typography, message } from "antd";
+import { Button, Card, Form, Input, Typography } from "antd";
 import { LockOutlined, UserOutlined } from "@ant-design/icons";
 import { Link, useNavigate } from "react-router-dom";
 import { apiLogin } from "../api/auth";
@@ -15,7 +15,7 @@ export default function Login() {
     try {
       const result = await apiLogin(values.username, values.password);
       setAuth(result, result.user);
-      message.success(`欢迎回来，${result.user.username}`);
+
       navigate("/", { replace: true });
     } catch {
       // 错误提示已由拦截器统一弹出
@@ -25,31 +25,23 @@ export default function Login() {
   };
 
   return (
-    <div
-      style={{
-        minHeight: "100vh",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        background: "linear-gradient(135deg, #f5f7fa 0%, #e4e9f2 100%)",
-      }}
-    >
-      <Card style={{ width: 380, boxShadow: "0 4px 24px rgba(0,0,0,0.08)" }}>
+    <div className="auth-page">
+      <Card className="auth-card">
         <Typography.Title level={3} style={{ textAlign: "center", marginBottom: 24 }}>
           登录网盘
         </Typography.Title>
-        <Form onFinish={onFinish} size="large" autoComplete="off">
+        <Form onFinish={onFinish} size="large" autoComplete="on">
           <Form.Item
             name="username"
             rules={[{ required: true, message: "请输入用户名" }]}
           >
-            <Input prefix={<UserOutlined />} placeholder="用户名" />
+            <Input prefix={<UserOutlined />} placeholder="用户名" aria-label="用户名" autoComplete="username" />
           </Form.Item>
           <Form.Item
             name="password"
             rules={[{ required: true, message: "请输入密码" }]}
           >
-            <Input.Password prefix={<LockOutlined />} placeholder="密码" />
+            <Input.Password prefix={<LockOutlined />} placeholder="密码" aria-label="密码" autoComplete="current-password" />
           </Form.Item>
           <Form.Item style={{ marginBottom: 8 }}>
             <Button type="primary" htmlType="submit" block loading={loading}>
@@ -57,7 +49,7 @@ export default function Login() {
             </Button>
           </Form.Item>
           <Typography.Text type="secondary">
-            还没有账号？ <Link to="/register">立即注册</Link>
+            <Link to="/register">创建账号</Link>
           </Typography.Text>
         </Form>
       </Card>

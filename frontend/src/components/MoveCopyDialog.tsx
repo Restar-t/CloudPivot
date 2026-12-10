@@ -121,7 +121,7 @@ export default function MoveCopyDialog({ open, mode, fileIds, onClose, onDone }:
         />
       )}
       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-        移动到目标目录中的同名文件会冲突（409）；复制会自动命名为「xx（1）」。
+        复制时保留两份；移动时需处理同名文件。
       </Typography.Text>
     </Modal>
   );

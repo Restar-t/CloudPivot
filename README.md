@@ -4,7 +4,7 @@
 版本管理、细粒度分享与 RBAC** 的网盘系统。
 
 - 设计依据：仓库外《PLAN.md》《CODING_PLAN.md》
-- 当前里程碑：**M0 骨架与横切基础**（完成）
+- 当前里程碑：**M9 已交付；正在进行缺陷修复与验收材料校正**
 
 ## 技术栈
 
@@ -104,16 +104,12 @@ netdisk/
       告警落库+列表页、团队空间 RBAC 成员管理（ADMIN+ 不动 OWNER）+ 跨空间复制双向校验；
       137 测试 + 浏览器 e2e：中文全文检索/缩略图生成/空间隔离）← **优级 10 项全部就位；
       此后功能冻结（只修不加）**
-- [ ] M2 空间与目录树（RBAC 地基）
-- [ ] M3 单文件闭环
-- [ ] M4 回收站/移动/搜索/ZIP
-- [ ] M5 分享与预览
-- [ ] M6 分片上传/断点续传/秒传
-- [ ] M7 版本与一致性治理
-- [ ] M8 异步任务/限速/团队空间
-- [ ] M9 加固、性能与交付
 
 ## 已知边界（当前）
+
+- 完整边界以 [known-limitations](docs/known-limitations.md) 为准，尤其注意上传总大小、异步任务延迟与下载额度控制的区别。
+- 系统告警默认不向任何用户开放。在 `.env` 设置 `ALERT_ADMIN_USER_IDS=用户ID`（多值逗号分隔）并重启后端；该用户刷新前端后可见“系统告警”。请仅配置可信运维账号，团队 ADMIN 不自动拥有此权限。
+- Windows 若旧 `.venv` 指向已卸载的 Python，可用 `python -m venv .venv-check` 创建独立测试环境，再执行 `.venv-check\Scripts\python.exe -X utf8 -m pip install -r requirements-dev.txt` 与 `.venv-check\Scripts\python.exe -X utf8 -m pytest tests`（在 backend 目录运行）。
 
 - **MinIO 渠道变更**：MinIO 社区版已停摆（2025 源码化 → 2026-04 仓库归档 → 2026-09 Docker Hub
   `minio/minio` 镜像删除、dl.min.io 二进制全部 410）。本项目 compose 改用

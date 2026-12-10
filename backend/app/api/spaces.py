@@ -3,6 +3,8 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
 from app.core.response import ApiRoute
+from app.core.config import get_settings
+from app.core.errors import BizError, ErrorCode
 from app.deps import CurrentUser, DB
 from app.services import alert_service, space_service
 
@@ -59,4 +61,18 @@ async def alerts(
     status: str = Query(default=None, pattern="^(OPEN|RESOLVED)$"),
     user: CurrentUser = None, db: DB = None,
 ) -> dict:
+    if not _can_read_alerts(user.id):
+        raise BizError(ErrorCode.FORBIDDEN)
     return {"items": await alert_service.list_alerts(db, status)}
+
+
+def _can_read_alerts(user_id: int) -> bool:
+    return str(user_id) in {
+        value.strip() for value in get_settings().alert_admin_user_ids.split(",")
+        if value.strip()
+    }
+
+
+@router.get("/alerts/access")
+async def alert_access(user: CurrentUser) -> dict:
+    return {"allowed": _can_read_alerts(user.id)}

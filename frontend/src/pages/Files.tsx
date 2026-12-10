@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   Breadcrumb,
   Button,
-  Card,
+  Dropdown,
+  Alert,
   Empty,
   Form,
   Input,
   Modal,
   Popconfirm,
   Progress,
-  Select,
   Space,
   Table,
   Tooltip,
@@ -29,6 +29,7 @@ import {
   ShareAltOutlined,
   EyeOutlined,
   HistoryOutlined,
+  MoreOutlined,
 } from "@ant-design/icons";
 import type { TablePaginationConfig } from "antd";
 import { createFolder, getPath, listChildren, renameFile, type FileItem } from "../api/files";
@@ -48,7 +49,7 @@ import MembersDialog from "../components/MembersDialog";
 import { batchDelete } from "../api/files";
 import { createSpace, listSpaces, type SpaceItem } from "../api/spaces";
 import { downloadZip } from "../api/transfer";
-import { fileKind, formatBytes, formatDateTime } from "../utils/format";
+import { formatBytes, formatDateTime } from "../utils/format";
 
 type SortField = "name" | "size" | "uploaded_at";
 
@@ -57,6 +58,7 @@ export default function Files() {
   const { folderId } = useParams();
   const currentId = folderId ? Number(folderId) : 0;
   const navigate = useNavigate();
+  const [modal, modalContext] = Modal.useModal();
 
   const [items, setItems] = useState<FileItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -88,27 +90,42 @@ export default function Files() {
   const [previewFile, setPreviewFile] = useState<FileItem | null>(null);
   const [versionFile, setVersionFile] = useState<FileItem | null>(null);
   const [spaces, setSpaces] = useState<SpaceItem[]>([]);
-  const [currentSpaceId, setCurrentSpaceId] = useState<number | null>(null);
+  const [params] = useSearchParams();
+  const currentSpaceId = Number(params.get("space")) || null;
+  const spaceQuery = currentSpaceId ? `?space=${currentSpaceId}` : "";
+  const [teamOpen, setTeamOpen] = useState(false);
+  const [teamLoading, setTeamLoading] = useState(false);
+  const [teamForm] = Form.useForm<{ name: string }>();
+  const [loadError, setLoadError] = useState(false);
+  const loadSequence = useRef(0);
   const [membersOpen, setMembersOpen] = useState(false);
 
   const load = useCallback(async () => {
+    const sequence = ++loadSequence.current;
     setLoading(true);
+    setLoadError(false);
     try {
       const data = await listChildren(currentId, { page, page_size: pageSize, sort, order, space_id: currentSpaceId ?? undefined });
-      setPath(await getPath(currentId, currentSpaceId ?? undefined));
+      const nextPath = await getPath(currentId, currentSpaceId ?? undefined);
+      if (sequence !== loadSequence.current) return;
+      setPath(nextPath);
       setItems(data.items);
       setTotal(data.total);
 
     } catch {
-      // 拦截器已提示错误；保持旧数据
+      if (sequence === loadSequence.current) { setItems([]); setTotal(0); setLoadError(true); }
     } finally {
-      setLoading(false);
+      if (sequence === loadSequence.current) setLoading(false);
     }
-  }, [currentId, page, pageSize, sort, order]);
+  }, [currentId, page, pageSize, sort, order, currentSpaceId]);
 
   useEffect(() => {
-    setPage(1); // 切目录回第一页
-  }, [currentId]);
+    setPage(1);
+    setSelectedIds([]);
+    setItems([]);
+  }, [currentId, currentSpaceId]);
+
+  useEffect(() => () => { loadSequence.current++; }, []);
 
   useEffect(() => {
     void load();
@@ -143,7 +160,7 @@ export default function Files() {
         message.warning(`「${file.name}」${problem}`);
         return;
       }
-      accepted.push({ uid: `${Date.now()}-${Math.random().toString(16).slice(2)}`, file, parentId: currentId });
+      accepted.push({ uid: `${Date.now()}-${Math.random().toString(16).slice(2)}`, file, parentId: currentId, spaceId: currentSpaceId ?? undefined });
     });
     if (accepted.length) setUploadQueue((q) => [...q, ...accepted]);
     if (fileInputRef.current) fileInputRef.current.value = ""; // 允许重复选同一文件
@@ -249,122 +266,74 @@ export default function Files() {
   };
 
   const onTableChange = (pagination: TablePaginationConfig, _f: unknown, sorter: unknown) => {
-    const s = sorter as { field?: string; order?: "ascend" | "descend" };
-    if (s?.field && s.order) {
-      setSort(s.field as SortField);
+    setSelectedIds([]);
+    const s = sorter as { columnKey?: string; order?: "ascend" | "descend" };
+    if (s?.columnKey && s.order) {
+      setSort(s.columnKey as SortField);
       setOrder(s.order === "descend" ? "desc" : "asc");
     }
     if (pagination.current) setPage(pagination.current);
     if (pagination.pageSize) setPageSize(pagination.pageSize);
   };
 
+  const activeSpace = spaces.find((sp) => sp.id === (currentSpaceId ?? spaces.find((x) => x.type === "PERSONAL")?.id));
+  const canManage = activeSpace?.type === "TEAM" && ["OWNER", "ADMIN"].includes(activeSpace.role);
+  const readOnly = activeSpace?.role === "VIEWER";
+  const shownUsage = activeSpace?.type === "TEAM" ? activeSpace.used_bytes : quota?.used_bytes;
+  const shownQuota = activeSpace?.type === "TEAM" ? activeSpace.quota_bytes : quota?.quota_bytes;
+  const createTeam = async ({ name }: { name: string }) => {
+    setTeamLoading(true);
+    try {
+      const created = await createSpace(name.trim());
+      setSpaces(await listSpaces());
+      setTeamOpen(false); teamForm.resetFields();
+      navigate(`/?space=${created.id}`);
+    } catch { /* unified API feedback */ }
+    finally { setTeamLoading(false); }
+  };
+
   return (
-    <Card
-      title={
-        <Space size="middle">
-          <Breadcrumb
-            items={path.map((p) => ({
-              title:
-                p.id === 0 ? (
-                  <Link to="/">根目录</Link>
-                ) : (
-                  <Link to={`/folders/${p.id}`}>{p.name}</Link>
-                ),
-            }))}
-          />
-        </Space>
-      }
-      extra={
-        <Space>
-          <Input.Search
-            placeholder="搜索文件名"
-            size="middle"
-            style={{ width: 200 }}
-            allowClear
-            onSearch={(v) => navigate(v.trim() ? `/search?q=${encodeURIComponent(v.trim())}` : "/search")}
-          />
-          <Select
-            value={currentSpaceId ?? spaces[0]?.id ?? 0}
-            onChange={(v) => { setCurrentSpaceId(v === spaces[0]?.id ? null : v); setSelectedIds([]); }}
-            style={{ minWidth: 150 }}
-            options={spaces.map((sp) => ({
-              value: sp.id,
-              label: `${sp.type === "PERSONAL" ? "个人" : "团队"}：${sp.name}（${sp.role}）`,
-            }))}
-          />
-          {(() => {
-            const cur = spaces.find((sp) => sp.id === (currentSpaceId ?? spaces[0]?.id));
-            return cur && cur.type === "TEAM" && (cur.role === "OWNER" || cur.role === "ADMIN") ? (
-              <Button onClick={() => setMembersOpen(true)}>成员</Button>
-            ) : null;
-          })()}
-          <Button
-            onClick={async () => {
-              const name = window.prompt("新团队空间名称（可跳过直接使用上方切换器建个人同款）");
-              if (name && name.trim()) {
-                try {
-                  const sp = await createSpace(name.trim());
-                  message.success(`团队空间「${sp.name}」已创建`);
-                  setSpaces(await listSpaces());
-                } catch {
-                  // 拦截器已提示
-                }
-              }
-            }}
-          >
-            建团队空间
-          </Button>
-          {quota && (
-            <Tooltip
-              title={`已用 ${formatBytes(quota.used_bytes)} / 总量 ${formatBytes(quota.quota_bytes)}，剩余 ${formatBytes(quota.remaining_bytes)}`}
-            >
-              <div style={{ width: 160, lineHeight: 1.2 }}>
-                <Progress
-                  percent={Math.min(100, (quota.used_bytes / quota.quota_bytes) * 100)}
-                  size="small"
-                  showInfo={false}
-                  status={quota.remaining_bytes === 0 ? "exception" : "normal"}
-                />
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  {formatBytes(quota.used_bytes)} / {formatBytes(quota.quota_bytes)}
-                </Typography.Text>
-              </div>
-            </Tooltip>
-          )}
-          <Button icon={<ReloadOutlined />} onClick={() => void load()} />
-          <Button icon={<FolderAddOutlined />} onClick={() => setCreateOpen(true)}>
-            新建文件夹
-          </Button>
-          <Button type="primary" icon={<UploadOutlined />} onClick={() => fileInputRef.current?.click()}>
-            上传
-          </Button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            hidden
-            onChange={(e) => onPickFiles(e.target.files)}
-          />
-        </Space>
-      }
-    >
+    <section className="workspace-page" aria-label="文件">
+      {modalContext}
+      <header className="page-heading">
+        <h1>文件</h1>
+        <div className="heading-actions">
+          <select aria-label="当前空间" value={currentSpaceId ?? activeSpace?.id ?? ""}
+            onChange={(event) => {
+              const id = Number(event.currentTarget.value);
+              setPage(1); setSelectedIds([]);
+              navigate(id === spaces.find((sp) => sp.type === "PERSONAL")?.id ? "/" : `/?space=${id}`);
+            }} className="space-select">
+            {spaces.length === 0 && <option value="">空间</option>}
+            {spaces.map((sp) => <option key={sp.id} value={sp.id}>{sp.type === "PERSONAL" ? "个人空间" : sp.name}</option>)}
+          </select>
+          <Dropdown placement="bottomRight" trigger={["click"]} menu={{ items: [
+            ...(canManage ? [{ key: "members", label: "管理成员", onClick: () => setMembersOpen(true) }] : []),
+            { key: "team", label: "新建团队", onClick: () => setTeamOpen(true) },
+          ] }}>
+            <Button type="text" icon={<MoreOutlined />} aria-label="空间操作" />
+          </Dropdown>
+        </div>
+      </header>
+      <div className="file-toolbar">
+        <Breadcrumb items={path.map((p) => ({ title: <Link to={`${p.id === 0 ? "/" : `/folders/${p.id}`}${spaceQuery}`}>{p.id === 0 ? "全部文件" : p.name}</Link> }))} />
+        <div className="toolbar-actions">
+          <Input.Search aria-label="搜索文件" placeholder="搜索文件" allowClear className="file-search"
+            onSearch={(value) => navigate(`/search${value.trim() ? `?q=${encodeURIComponent(value.trim())}` : ""}`)} />
+          <Tooltip title="刷新"><Button type="text" aria-label="刷新文件" loading={loading} icon={<ReloadOutlined />} onClick={() => void load()} /></Tooltip>
+          <Tooltip title="新建文件夹"><Button aria-label="新建文件夹" icon={<FolderAddOutlined />} disabled={readOnly} onClick={() => setCreateOpen(true)} /></Tooltip>
+          <Button type="primary" aria-label="上传" icon={<UploadOutlined />} disabled={readOnly} onClick={() => fileInputRef.current?.click()}>上传</Button>
+          <input ref={fileInputRef} type="file" multiple hidden aria-label="选择上传文件" onChange={(e) => onPickFiles(e.target.files)} />
+        </div>
+      </div>
+      {loadError && <Alert type="error" showIcon message="文件加载失败" action={<Button size="small" onClick={() => void load()}>重试</Button>} />}
       {selectedIds.length > 0 && (
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            padding: "8px 12px",
-            marginBottom: 12,
-            background: "#e6f4ff",
-            borderRadius: 8,
-          }}
-        >
-          <Typography.Text>已选 {selectedIds.length} 项：</Typography.Text>
+        <div className="selection-toolbar" role="region" aria-label="已选文件操作">
+          <Typography.Text>已选 {selectedIds.length} 项</Typography.Text>
           <Button size="small" icon={<DownloadOutlined />} loading={zipping} onClick={() => void onZip()}>
-            ZIP 下载
+            下载
           </Button>
-          <Button size="small" onClick={() => setDialog("move")}>
+          <Button size="small" disabled={readOnly} onClick={() => setDialog("move")}>
             移动到…
           </Button>
           <Button size="small" onClick={() => setDialog("copy")}>
@@ -378,8 +347,8 @@ export default function Files() {
             okButtonProps={{ danger: true }}
             onConfirm={() => void onBatchDelete()}
           >
-            <Button size="small" danger icon={<DeleteOutlined />}>
-              批量删除
+            <Button size="small" disabled={readOnly} danger icon={<DeleteOutlined />}>
+              删除
             </Button>
           </Popconfirm>
           <Button size="small" type="text" onClick={() => setSelectedIds([])}>
@@ -394,6 +363,8 @@ export default function Files() {
       />
       <Table<FileItem>
       rowKey="id"
+      className="file-table"
+      tableLayout="fixed"
       loading={loading}
       dataSource={items}
       onChange={onTableChange}
@@ -402,7 +373,7 @@ export default function Files() {
         onChange: (keys) => setSelectedIds(keys),
       }}
       locale={{
-        emptyText: <Empty description="此目录为空，点击右上角「上传」添加文件" />,
+        emptyText: <Empty description="暂无文件" />,
       }}
         pagination={{
           current: page,
@@ -421,8 +392,10 @@ export default function Files() {
               <Button
                 type="text"
                 icon={item.is_folder ? <FolderOutlined /> : <FileOutlined />}
-                onClick={() => item.is_folder && navigate(`/folders/${item.id}`)}
-                style={{ maxWidth: 480, justifyContent: "flex-start" }}
+                onClick={() => item.is_folder ? navigate(`/folders/${item.id}${spaceQuery}`) : setPreviewFile(item)}
+                className="file-name-button"
+                aria-label={item.name}
+                title={item.name}
               >
                 <span
                   style={{
@@ -440,93 +413,43 @@ export default function Files() {
             title: "大小",
             dataIndex: "size",
             key: "size",
+            responsive: ["md"],
             width: 110,
             sorter: true,
             render: (v: number, item) => (item.is_folder ? "—" : formatBytes(v)),
           },
           {
-            title: "类型",
-            key: "kind",
-            width: 120,
-            render: (_, item) => fileKind(item.name, item.is_folder),
-          },
-          {
             title: "修改时间",
             dataIndex: "updated_at",
             key: "uploaded_at",
+            responsive: ["lg"],
             width: 170,
             sorter: true,
             render: (v: string) => formatDateTime(v),
           },
           {
-            title: "操作",
-            key: "actions",
-            width: 250,
+            title: "", key: "actions", width: 96,
             render: (_, item) => (
               <Space size={0}>
-                <Tooltip title="重命名">
-                  <Button
-                    size="small"
-                    type="text"
-                    icon={<EditOutlined />}
-                    onClick={() => {
-                      setRenameTarget(item);
-                      renameForm.setFieldsValue({ new_name: item.name });
-                    }}
-                  />
-                </Tooltip>
-                {!item.is_folder && (
-                  <>
-                    <Tooltip title="版本历史">
-                      <Button
-                        size="small"
-                        type="text"
-                        icon={<HistoryOutlined />}
-                        onClick={() => setVersionFile(item)}
-                      />
-                    </Tooltip>
-                    <Tooltip title="预览">
-                      <Button
-                        size="small"
-                        type="text"
-                        icon={<EyeOutlined />}
-                        onClick={() => setPreviewFile(item)}
-                      />
-                    </Tooltip>
-                    <Tooltip title="下载">
-                      <Button
-                        size="small"
-                        type="text"
-                        icon={<DownloadOutlined />}
-                        loading={downloading.has(item.id)}
-                        onClick={() => void onDownload(item)}
-                      />
-                    </Tooltip>
-                    <Tooltip title="分享">
-                      <Button
-                        size="small"
-                        type="text"
-                        icon={<ShareAltOutlined />}
-                        onClick={() => setShareFile(item)}
-                      />
-                    </Tooltip>
-                  </>
-                )}
-                <Popconfirm
-                  title={item.is_folder ? "将此目录及其内容移入回收站？" : "将此文件移入回收站？"}
-                  okText="删除"
-                  cancelText="取消"
-                  onConfirm={() => void onTrash(item)}
-                >
-                  <Tooltip title="删除（进回收站）">
-                    <Button size="small" type="text" danger icon={<DeleteOutlined />} />
-                  </Tooltip>
-                </Popconfirm>
+                {!item.is_folder && <Tooltip title="下载"><Button type="text" aria-label={`下载 ${item.name}`} icon={<DownloadOutlined />} loading={downloading.has(item.id)} onClick={() => void onDownload(item)} /></Tooltip>}
+                <Dropdown placement="bottomRight" trigger={["click"]} menu={{ items: [
+                  ...(!item.is_folder ? [
+                    { key: "preview", label: "预览", icon: <EyeOutlined />, onClick: () => setPreviewFile(item) },
+                    { key: "versions", label: "版本历史", icon: <HistoryOutlined />, onClick: () => setVersionFile(item) },
+                    { key: "share", label: "分享", icon: <ShareAltOutlined />, disabled: !["OWNER", "ADMIN"].includes(activeSpace?.role ?? "OWNER"), onClick: () => setShareFile(item) },
+                  ] : []),
+                  { key: "rename", label: "重命名", icon: <EditOutlined />, disabled: readOnly, onClick: () => { setRenameTarget(item); renameForm.setFieldsValue({ new_name: item.name }); } },
+                  { key: "delete", label: "移到回收站", icon: <DeleteOutlined />, danger: true, disabled: readOnly, onClick: () => modal.confirm({ title: `将“${item.name}”移到回收站？`, content: "可在回收站还原。", okText: "移到回收站", cancelText: "取消", okButtonProps: { danger: true }, onOk: () => onTrash(item) }) },
+                ] }}>
+                  <Button type="text" aria-label={`更多操作 ${item.name}`} icon={<MoreOutlined />} />
+                </Dropdown>
               </Space>
             ),
           },
         ]}
       />
+
+      {shownUsage !== undefined && shownQuota !== undefined && <div className="storage-usage" aria-label="空间用量"><Progress percent={shownQuota > 0 ? Math.min(100, shownUsage / shownQuota * 100) : 0} showInfo={false} size="small" /><span>{formatBytes(shownUsage)} / {formatBytes(shownQuota)}</span></div>}
 
       <MoveCopyDialog
         open={dialog !== null}
@@ -563,6 +486,12 @@ export default function Files() {
         onClose={() => setPreviewFile(null)}
       />
 
+      <Modal title="新建团队" open={teamOpen} onCancel={() => setTeamOpen(false)} footer={null} destroyOnClose>
+        <Form form={teamForm} layout="vertical" onFinish={createTeam}>
+          <Form.Item name="name" label="名称" rules={[{ required: true, whitespace: true, message: "请输入团队名称" }, { max: 64, message: "最多 64 个字符" }]}><Input autoFocus /></Form.Item>
+          <Button type="primary" htmlType="submit" block loading={teamLoading}>创建</Button>
+        </Form>
+      </Modal>
       <Modal
         title="新建文件夹"
         open={createOpen}
@@ -618,6 +547,6 @@ export default function Files() {
           </Button>
         </Form>
       </Modal>
-    </Card>
+    </section>
   );
 }

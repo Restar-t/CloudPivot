@@ -112,8 +112,9 @@ async def preview(
 
     decision = preview_service.decide(file.name, head, size, text_ok)
     if decision.disposition == "attachment":
+        guarded = share_service.transfer_guard(storage, share, sess)
         return StreamingResponse(
-            file_service.iter_object(storage, obj, 0, size),
+            guarded(file_service.iter_object(storage, obj, 0, size)),
             status_code=200, media_type=decision.content_type,
             headers={
                 "Content-Disposition": file_service.content_disposition(file.name),

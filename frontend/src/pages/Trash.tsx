@@ -107,13 +107,9 @@ export default function Trash() {
         </Space>
       }
     >
-      <Typography.Paragraph type="secondary" style={{ marginBottom: 16 }}>
-        回收站中的内容仍占用空间；保留 {30} 天后自动清理（自动清理任务将在后续里程碑接入）。
-        彻底删除或清空后空间立即释放。
-      </Typography.Paragraph>
-
       <Table<TrashItem>
         rowKey="id"
+        scroll={{ x: 800 }}
         loading={loading}
         dataSource={items}
         onChange={onTableChange}
@@ -177,7 +173,7 @@ export default function Trash() {
                 </Button>
                 <Popconfirm
                   title="彻底删除？"
-                  description="文件将从对象存储物理删除并释放空间，不可恢复。"
+                  description="删除后无法恢复。"
                   okText="彻底删除"
                   cancelText="取消"
                   okButtonProps={{ danger: true }}

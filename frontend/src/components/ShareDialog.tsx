@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Alert, Button, Form, Input, Modal, Radio, Select, Space, Typography, message } from "antd";
+import { Button, Form, Input, Modal, Radio, Select, Space, Typography, message } from "antd";
 import { CopyOutlined } from "@ant-design/icons";
 import { createShare } from "../api/share";
 
@@ -67,7 +67,6 @@ export default function ShareDialog({ open, file, onClose }: Props) {
     >
       {result ? (
         <Space direction="vertical" size="middle" style={{ width: "100%" }}>
-          <Alert type="success" showIcon message="分享创建成功，链接与提取码如下" />
           <div>
             <Typography.Text type="secondary">访问链接</Typography.Text>
             <div style={{ display: "flex", gap: 8 }}>
@@ -95,7 +94,7 @@ export default function ShareDialog({ open, file, onClose }: Props) {
           <Form.Item name="code_mode" label="提取码" rules={[{ required: true }]}>
             <Radio.Group
               options={[
-                { label: "自动生成（4 位易读字符）", value: "auto" },
+                { label: "自动生成", value: "auto" },
                 { label: "自定义", value: "custom" },
               ]}
             />
@@ -126,7 +125,7 @@ export default function ShareDialog({ open, file, onClose }: Props) {
               ]}
             />
           </Form.Item>
-          <Form.Item name="max_visits" label="可下载次数">
+          <Form.Item name="max_visits" label="访问次数">
             <Select
               allowClear
               placeholder="不限次数"
@@ -138,10 +137,10 @@ export default function ShareDialog({ open, file, onClose }: Props) {
             />
           </Form.Item>
           <Typography.Text type="secondary" style={{ fontSize: 12, display: "block", marginBottom: 12 }}>
-            访问次数按「下载会话」计：同一会话的预览与多次断点下载只算一次。
+            同一访问会话内，预览和续传只计一次。
           </Typography.Text>
           <Button type="primary" htmlType="submit" block loading={submitting}>
-            创建分享链接
+            创建链接
           </Button>
         </Form>
       )}

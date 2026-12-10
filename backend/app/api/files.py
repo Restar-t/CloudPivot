@@ -35,12 +35,12 @@ async def upload(
     """multipart 单请求上传。parent_id 取表单字段或查询参数（默认 0=空间根）。"""
     form = await request.form()
     raw_parent = form.get("parent_id", parent_id)
-    if "space_id" in form:
-        space_id = int(form["space_id"])
     try:
         parent_id_val = int(raw_parent)
+        if "space_id" in form:
+            space_id = int(form["space_id"])
     except (TypeError, ValueError):
-        raise BizError(ErrorCode.BAD_REQUEST, message="parent_id 必须为整数")
+        raise BizError(ErrorCode.BAD_REQUEST, message="parent_id 和 space_id 必须为整数")
     upload_file = form.get("file")
     if upload_file is None or isinstance(upload_file, str):
         raise BizError(ErrorCode.BAD_REQUEST, message="缺少文件字段 file")
@@ -128,7 +128,7 @@ async def thumbnail(file_id: int, user: CurrentUser, db: DB, storage: StorageDep
     return StreamingResponse(
         stream(), status_code=200, media_type="image/png",
         headers={
-            "Cache-Control": "private, max-age=3600",
+            "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "default-src 'none'; sandbox",
         },

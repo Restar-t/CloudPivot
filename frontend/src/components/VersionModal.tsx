@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Modal, Popconfirm, Space, Spin, Table, Tag, Typography, message } from "antd";
 import { RollbackOutlined, DeleteOutlined } from "@ant-design/icons";
 import {
@@ -16,6 +16,7 @@ interface Props {
 /** 文件版本面板（M7.6）：时间线列表（当前标记）、恢复（指针切换）、删指定版本、总占用。 */
 export default function VersionModal({ open, file, onClose }: Props) {
   const [data, setData] = useState<VersionListResult | null>(null);
+  const changed = useRef(false);
   const [loading, setLoading] = useState(false);
 
   const load = useCallback(async (fileId: number) => {
@@ -30,7 +31,7 @@ export default function VersionModal({ open, file, onClose }: Props) {
   }, []);
 
   useEffect(() => {
-    if (open && file) void load(file.id);
+    if (open && file) { changed.current = false; setData(null); void load(file.id); }
   }, [open, file, load]);
 
   const onRestore = async (item: VersionItem) => {
@@ -40,6 +41,7 @@ export default function VersionModal({ open, file, onClose }: Props) {
       message.success(
         r.already_current ? `v${item.version_no} 已是当前版本` : `已恢复到 v${item.version_no}`,
       );
+      changed.current = true;
       await load(file.id);
     } catch {
       // 拦截器已提示
@@ -51,6 +53,7 @@ export default function VersionModal({ open, file, onClose }: Props) {
     try {
       const r = await deleteVersion(file.id, item.version_no);
       message.success(`已删除 v${item.version_no}，释放 ${formatBytes(r.released_bytes)}`);
+      changed.current = true;
       await load(file.id);
     } catch {
       // 拦截器已提示（当前版本 409 / 最后版本 409）
@@ -61,7 +64,7 @@ export default function VersionModal({ open, file, onClose }: Props) {
     <Modal
       title={`版本历史「${file?.name ?? ""}」`}
       open={open}
-      onCancel={() => onClose(false)}
+      onCancel={() => onClose(changed.current)}
       footer={null}
       width={680}
       destroyOnClose
@@ -71,7 +74,7 @@ export default function VersionModal({ open, file, onClose }: Props) {
           <>
             <Typography.Paragraph type="secondary">
               共 {data.items.length} 个版本，合计占用 {formatBytes(data.total_size)}。
-              恢复 = 切换当前指针（不额外占用）；删除指定版本会释放其占用的空间。
+
             </Typography.Paragraph>
             <Table<VersionItem>
               rowKey="version_no"

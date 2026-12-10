@@ -30,7 +30,7 @@ export default function MyShares() {
   const onCancel = async (item: ShareItem) => {
     try {
       await cancelShare(item.id);
-      message.success(`已取消「${item.file_name}」的分享，原链接与访问会话全部失效`);
+      message.success("已取消分享");
       await load();
     } catch {
       // 拦截器已提示
@@ -48,11 +48,9 @@ export default function MyShares() {
         </Button>
       }
     >
-      <Typography.Paragraph type="secondary">
-        取消分享后，原链接立即失效，已发出的访问会话（含传输中的断点下载）也将全部拒绝。
-      </Typography.Paragraph>
       <Table<ShareItem>
         rowKey="id"
+        scroll={{ x: 800 }}
         loading={loading}
         dataSource={items}
         onChange={onTableChange}
