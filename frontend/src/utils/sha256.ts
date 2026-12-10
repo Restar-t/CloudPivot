@@ -2,10 +2,11 @@
 export type ProgressFn = (percent: number) => void;
 
 export async function sha256Stream(
-  file: File,
+  file: Blob,
   chunkSize: number,
-  onProgress: (done: number) => void,
+  onProgress: (percent: number) => void,
 ): Promise<string> {
+  if (!Number.isSafeInteger(chunkSize) || chunkSize <= 0) throw new RangeError("chunkSize 必须为正整数");
   const K = new Uint32Array([
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -59,7 +60,7 @@ export async function sha256Stream(
     for (let i = 0; i < full; i += 64) processBlock(combined.subarray(i, i + 64));
     pending = combined.subarray(full);
     processed += buf.length;
-    if (processed % (chunkSize * 4) < chunkSize) onProgress(processed);
+    onProgress(file.size ? (processed / file.size) * 100 : 100);
     // 让出事件循环，避免卡死 worker 消息循环
     await new Promise((r) => setTimeout(r, 0));
   }
@@ -80,24 +81,13 @@ function appendPadding(pending: Uint8Array, lenHi: number, lenLo: number): Uint8
   padded.set(pending);
   padded[pending.length] = 0x80;
   const dv = new DataView(padded.buffer);
-  dv.setUint32(padded.length + padLen - 8, lenHi);
-  dv.setUint32(padded.length + padLen - 4, lenLo);
+  dv.setUint32(padded.length - 8, lenHi);
+  dv.setUint32(padded.length - 4, lenLo);
   return padded;
 }
 
 
 /** Blob（分片）哈希：主线程用于分片校验和。 */
 export async function hashBlobSha256(blob: Blob): Promise<string> {
-  const buf = new Uint8Array(await blob.arrayBuffer());
-  // 复用流式实现：单块喂入
-  const fake = new FakeFileLike(buf);
-  return sha256Stream(fake as unknown as File, buf.length || 1, () => undefined);
-}
-
-class FakeFileLike {
-  size: number;
-  constructor(private buf: Uint8Array) { this.size = buf.length; }
-  slice(): Blob {
-    return new Blob([this.buf]);
-  }
+  return sha256Stream(blob, 4 * 1024 * 1024, () => undefined);
 }

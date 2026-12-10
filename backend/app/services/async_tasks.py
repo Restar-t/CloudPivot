@@ -78,9 +78,10 @@ async def on_file_created(db, storage, event_id: int, payload: dict) -> None:
 
     # ② 文本索引（≤1MiB，UTF-8/GBK）
     ext = file.name.rsplit(".", 1)[-1].lower() if "." in file.name else ""
-    if ext in {"txt", "md", "csv", "json", "log"} and obj.size <= settings.share_preview_text_max_bytes:
+    extract_cap = settings.index_extract_max_bytes
+    if ext in {"txt", "md", "csv", "json", "log"} and obj.size <= extract_cap:
         data = b""
-        async for chunk in storage.get_range(obj.bucket, obj.object_key, 0, min(obj.size, settings.share_preview_text_max_bytes)):
+        async for chunk in storage.get_range(obj.bucket, obj.object_key, 0, min(obj.size, extract_cap)):
             data += chunk
         text = None
         try:
@@ -93,6 +94,8 @@ async def on_file_created(db, storage, event_id: int, payload: dict) -> None:
         if text is None:
             await db.execute(_delete(FileIndex).where(FileIndex.file_id == file_id))
         else:
+            if len(text) > 60000:  # TEXT 列 65535B 上限，utf8mb4 余量
+                text = text[:60000]
             existing = (await db.execute(
                 select(FileIndex).where(FileIndex.file_id == file_id)
             )).scalar_one_or_none()

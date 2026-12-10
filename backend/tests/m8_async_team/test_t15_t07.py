@@ -210,6 +210,10 @@ def test_cross_space_copy_two_way_check(api, session_factory, db_run, make_user)
     dst_owner = mk(api, "dstowner")
     src = _team(api, src_owner, "src-team")
     dst = _team(api, dst_owner, "dst-team")
+    # 两位操作者均拥有目标写权限，才能真正验证源空间权限边界。
+    for name in ("srcowner", "srcmember"):
+        api.post(f"/api/spaces/{dst['id']}/members",
+                 json={"username": name, "role": "EDITOR"}, headers=_h(dst_owner))
     api.post(f"/api/spaces/{src['id']}/members",
              json={"username": "srcmember", "role": "EDITOR"}, headers=_h(src_owner))
 
@@ -233,6 +237,9 @@ def test_cross_space_copy_two_way_check(api, session_factory, db_run, make_user)
         async with session_factory() as db:
             obj = (await db.execute(select(StorageObject))).scalar_one()
             assert obj.ref_count == 2  # 共享对象
+            from app.models.user_file import UserFile
+            copied = (await db.execute(select(UserFile).where(UserFile.id != f["id"], UserFile.is_folder == False))).scalars().all()
+            assert len(copied) == 1 and copied[0].space_id == dst["id"]
 
     db_run(check())
 
@@ -256,7 +263,7 @@ def test_alert_emitted_on_brute_force(api, session_factory, db_run, make_user):
     s = _share(api, owner, f["id"], code="ALRT")
     for _ in range(5):
         api.post(f"/api/s/{s['token']}/auth", json={"extract_code": "WRONG"})
-    db_run(_dispatch(session_factory))
+    db_run(_dispatch(session_factory, api.app.state.storage))
 
     async def check_alerts():
         async with session_factory() as db:
@@ -280,9 +287,9 @@ def _share(api, user, file_id, code):
     return resp.json()["data"]
 
 
-async def _dispatch(session_factory):
+async def _dispatch(session_factory, storage):
     async with session_factory() as db:
-        await dispatch_outbox_once(db, None)
+        await dispatch_outbox_once(db, storage)
 
 
 # ---------- M8.3 限速 ----------

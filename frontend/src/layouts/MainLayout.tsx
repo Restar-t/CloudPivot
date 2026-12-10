@@ -87,7 +87,7 @@ export default function MainLayout() {
             { to: "/shares", label: "分享", icon: <ShareAltOutlined /> },
             { to: "/trash", label: "回收站", icon: <DeleteOutlined /> },
           ].map((item) => (
-            <NavLink key={item.to} to={item.to} end={item.to === "/"}
+            <NavLink aria-label={item.label} key={item.to} to={item.to} end={item.to === "/"}
               className={({ isActive }) => `nav-link${isActive || (item.to === "/" && location.pathname.startsWith("/folders/")) ? " is-active" : ""}`}>
               {item.icon}<span>{item.label}</span>
             </NavLink>

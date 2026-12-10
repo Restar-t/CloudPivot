@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "test:hash": "node scripts/hash-test.cjs",
     "preview": "vite preview"
   },
   "dependencies": {

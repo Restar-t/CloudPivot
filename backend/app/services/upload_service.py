@@ -17,6 +17,7 @@ import uuid
 from datetime import timedelta
 
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -319,10 +320,13 @@ async def complete_upload(db: AsyncSession, storage, user: User, upload_id: str)
             "chunk_count": task.chunk_count, "received": sorted(received),
         })
 
+    # 标记 VERIFYING（不提交——任务行锁持续持有到最终提交，20 并发 complete
+    # 在此行上线性化：等待方在锁释放后读到 COMPLETED → 幂等 200）
     task.status = TASK_VERIFYING
-    await db.commit()
 
     # 合并：按序读分片 → 临时文件 + 全量流式 SHA-256/大小核验（不信任分片 etag 与客户端声明）
+    # 合并 I/O 在任务行锁内进行；等待方阻塞在 FOR UPDATE（MySQL 50s 锁等待足以覆盖
+    # 5GiB 合并），锁释放后读到的必然是提交后的终态 → 幂等 200
     merged_key = _merged_key(task.upload_id)
     hasher = hashlib.sha256()
     total = 0
@@ -402,6 +406,20 @@ async def complete_upload(db: AsyncSession, storage, user: User, upload_id: str)
             payload=f'{{"file_id": {file.id}, "version_id": {version.id}, "via": "chunked"}}',
         ))
         await db.commit()
+    except IntegrityError as exc:
+        # 并发窗口唯一键兜底：他任务同名先提交 → 409；他线程已完成本任务 → 幂等 200
+        await db.rollback()
+        fresh = await db.get(UploadTask, task.id)
+        if (fresh is not None and fresh.status == TASK_COMPLETED
+                and fresh.result_version_id is not None):
+            version = await db.get(FileVersion, fresh.result_version_id)
+            return {"completed": True, "duplicate": True,
+                    "file": {"id": version.file_id if version else None,
+                             "name": task.file_name, "size": task.size},
+                    "version_id": fresh.result_version_id,
+                    "version_no": version.version_no if version else None,
+                    "sha256": fresh.declared_sha256 or ""}
+        raise BizError(ErrorCode.UPLOAD_CONFLICT, message="同名冲突（并发窗口）") from exc
     except BizError:
         await db.rollback()
         raise  # 409/5xxx：预留按规则保留（限时任务）

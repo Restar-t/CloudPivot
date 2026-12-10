@@ -455,6 +455,8 @@ export default function Files() {
         open={dialog !== null}
         mode={dialog === "copy" ? "copy" : "move"}
         fileIds={selectedNumeric}
+        spaceId={activeSpace?.id}
+        spaces={spaces}
         onClose={() => setDialog(null)}
         onDone={() => void onMoveCopyDone()}
       />

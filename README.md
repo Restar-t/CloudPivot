@@ -126,3 +126,7 @@ netdisk/
       列表 P95≈330ms ≤500ms 目标、init_demo 幂等演示账号、八场景演示脚本、
       features 完成度表、known-limitations、一页一致性设计、OpenAPI 43 路径导出；
       T01–T15 全量回归 137 测试全绿）← **全部里程碑完成**
+
+## 最新修复验证（2026-12-10）
+
+当前后端 144 项回归、前端 SHA-256 标准对照 56 组、浏览器分片上传及空间操作夹具回归通过。复现命令与验证边界见 [回归记录](docs/evidence/ui/regression-2026-12-10.md)。前端哈希检查可在 frontend 目录运行 `npm run test:hash`。

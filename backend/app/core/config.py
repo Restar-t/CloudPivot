@@ -89,6 +89,7 @@ class Settings(BaseSettings):
     share_session_ttl_hours: int = 24
     background_interval_seconds: int = 120
     share_preview_text_max_bytes: int = 2 * 1024**2  # 文本预览上限 2MiB，超出强制下载
+    index_extract_max_bytes: int = 60 * 1024        # 全文索引抽取上限（TEXT 列 64KB 安全余量）
 
     # ---------- 派生 ----------
     @property

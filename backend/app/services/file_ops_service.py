@@ -23,7 +23,7 @@ from app.models.storage_object import StorageObject
 from app.models.user import User
 from app.models.user_file import FILE_STATUS_NORMAL, UserFile
 from app.services.folder_service import first_free_name, is_ancestor
-from app.services.permission import ensure_role, get_personal_space
+from app.services.permission import ensure_role, resolve_space
 from app.services.quota_service import add_usage, check_and_add_usage, get_space_quota_limit
 
 logger = logging.getLogger(__name__)
@@ -32,15 +32,17 @@ _MAX_TREE_DEPTH = 256
 
 
 # ---------- 目标目录解析 ----------
-async def _resolve_target(db: AsyncSession, user: User, target_folder_id: int) -> tuple[Space, UserFile | None]:
+async def _resolve_target(db: AsyncSession, user: User, target_folder_id: int, space_id: int | None = None) -> tuple[Space, UserFile | None]:
     if target_folder_id == 0:
-        space = await get_personal_space(db, user.id)
+        space = await resolve_space(db, user.id, space_id)
         space_id_var.set(space.id)
         return space, None
     folder = await db.get(UserFile, target_folder_id)
     if folder is None or not folder.is_folder or folder.status != FILE_STATUS_NORMAL:
         raise BizError(ErrorCode.NOT_FOUND)
-    space = await db.get(Space, folder.space_id)
+    if space_id is not None and folder.space_id != space_id:
+        raise BizError(ErrorCode.NOT_FOUND)
+    space = await resolve_space(db, user.id, folder.space_id)
     space_id_var.set(folder.space_id)
     return space, folder
 
@@ -57,8 +59,8 @@ async def _name_taken(db: AsyncSession, space_id: int, parent_id: int, name: str
 
 
 # ---------- 移动 ----------
-async def move_files(db: AsyncSession, user: User, file_ids: list[int], target_folder_id: int) -> list[dict]:
-    space, target = await _resolve_target(db, user, target_folder_id)
+async def move_files(db: AsyncSession, user: User, file_ids: list[int], target_folder_id: int, space_id: int | None = None) -> list[dict]:
+    space, target = await _resolve_target(db, user, target_folder_id, space_id)
     await ensure_role(db, user.id, space.id, ROLE_EDITOR)
     results = []
     for fid in file_ids:
@@ -93,8 +95,8 @@ async def move_files(db: AsyncSession, user: User, file_ids: list[int], target_f
 
 
 # ---------- 复制 ----------
-async def copy_files(db: AsyncSession, user: User, file_ids: list[int], target_folder_id: int) -> list[dict]:
-    space, target = await _resolve_target(db, user, target_folder_id)
+async def copy_files(db: AsyncSession, user: User, file_ids: list[int], target_folder_id: int, space_id: int | None = None) -> list[dict]:
+    space, target = await _resolve_target(db, user, target_folder_id, space_id)
     await ensure_role(db, user.id, space.id, ROLE_EDITOR)
     limit = await get_space_quota_limit(db, space)
     results = []

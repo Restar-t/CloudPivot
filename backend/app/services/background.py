@@ -60,11 +60,16 @@ async def dispatch_outbox_once(db, storage=None) -> dict:
                 payload = json.loads(row.payload) if row.payload else {}
                 await handler(db, storage, row.id, payload)  # 消费者按 event id 幂等
             row.status = OUTBOX_DONE
+            await db.commit()
             done += 1
-        except Exception as exc:  # noqa: BLE001 — 重试上限内继续
-            row.retry_count += 1
-            if row.retry_count >= MAX_RETRY:
-                row.status = OUTBOX_FAILED
+        except Exception as exc:  # noqa: BLE001 — 会话必须先回滚再做重试簿记
+            await db.rollback()
+            fresh = await db.get(Outbox, row.id)
+            if fresh is None:
+                continue
+            fresh.retry_count += 1
+            if fresh.retry_count >= MAX_RETRY:
+                fresh.status = OUTBOX_FAILED
                 failed += 1
                 logger.error(
                     "outbox event failed permanently",
@@ -74,12 +79,13 @@ async def dispatch_outbox_once(db, storage=None) -> dict:
 
                 await emit_alert(db, "OUTBOX_DELIVERY_FAILED",
                                  f"事件 {row.id}（{row.event_type}）投递 {MAX_RETRY} 次失败")
+                await db.commit()
             else:
+                await db.commit()
                 logger.warning(
                     "outbox event delivery retry",
-                    extra={"event_id": row.id, "retry": row.retry_count, "error": str(exc)},
+                    extra={"event_id": row.id, "retry": fresh.retry_count, "error": str(exc)},
                 )
-    await db.commit()
     return {"done": done, "failed": failed}
 
 

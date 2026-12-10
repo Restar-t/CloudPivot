@@ -1,0 +1,3 @@
+Method,Name,Error,Occurrences
+POST,/api/files/upload[seed],HTTPError('409 Client Error: Conflict for url: /api/files/upload[seed]'),50
+GET,/api/files/[id]/download[512K],HTTPError('429 Client Error: Too Many Requests for url: /api/files/[id]/download[512K]'),691

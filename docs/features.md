@@ -20,7 +20,7 @@
 | 上传/下载/删除/重命名（进度条+大小类型限制） | ✅ | tests/m3_files + 浏览器 e2e |
 | 文件列表+多级目录+返回上级 | ✅ | tests/m2_space + Files 页 |
 | 新建文件夹 | ✅ | 浏览器 e2e 截图 |
-| 个人空间用量统计 | ✅ | /users/me/quota + 顶栏配额条实时同步 |
+| 个人空间用量统计 | ✅ | /users/me/quota + 空间用量显示 |
 | 文件仅本人可见 | ✅ | test_cross_user_isolation_* |
 
 ## "良"级 8 项 —— 全部 ✅
@@ -51,7 +51,7 @@
 | ⑦ 团队协作 RBAC（四级角色/成员管理/跨空间复制） | ✅ | tests/m8_async_team（T07 团队矩阵） |
 | ⑧ 可观测（操作审计+登录日志+告警） | ✅ | operation_log/login_log/alert + 告警页 |
 | ⑨ Docker Compose 一键部署 | ✅ | compose 五容器 healthcheck 串联 |
-| ⑩ 自动化测试+压测 | ✅ | 137 pytest + Locust（evidence/performance） |
+| ⑩ 自动化测试+压测 | ✅ | 144 pytest + Locust（evidence/performance） |
 
 ## 🔶 部分实现 / 已知差距（如实）
 
@@ -61,14 +61,18 @@
 | 多段 Range | 降级为 200 全量（PLAN §2.1.1 首版策略） | known-limitations |
 | 传输中撤销复核 | chunk 计数近似间隔（默认 3s 配置化），非逐字节 | 已实现增强项 |
 | 回收站 30 天自动清理 | 已实现（对账循环），但清理即物理删除不可恢复 | 与设计一致 |
-| 全文索引延迟 | 异步（outbox 120s 循环），检索连接实时状态防泄露 | T15 覆盖 |
+| 全文索引延迟 | 异步（默认 15s 事件轮询；对账 120s），检索连接实时状态防泄露 | T15 覆盖 |
 | Celery 独立进程 | 按 PLAN §七 预案降级为进程内任务表轮询 | known-limitations |
 | 视频转码 | 未实现（PLAN 标注可选扩展） | — |
 | 所有权转让 | 未实现（OWNER 唯一） | known-limitations |
 
 ## 测试资产
 
-- 后端 pytest：**137 用例**（T01/T02/T03/T04/T05/T06/T07/T08/T10 预演/T11 顺序幂等+真并发留容器检查点/T12/T13/T15）
+- 后端 pytest：**144 用例**（T01/T02/T03/T04/T05/T06/T07/T08/T10 预演/T11 顺序幂等+真并发留容器检查点/T12/T13/T15）
 - T14 安全专项：29 用例（scripts/security_audit.py → docs/evidence/security/t14-report.md）
 - 性能：Locust 基线（docs/evidence/performance/summary.md）
 - T09 干净环境复现：init_demo.py 幂等验证 + compose 一键起（README）
+
+## 2026-12-10 回归修复
+
+上传哈希与目标空间解析已修复；SHA-256 标准对照、分片上传重试与空间权限验证见 [回归记录](evidence/ui/regression-2026-12-10.md)。上述历史里程碑条目不构成真实超大文件或生产容量承诺。

@@ -206,13 +206,13 @@ async def trash(file_id: int, user: CurrentUser, db: DB) -> dict:
 
 # ---------- M4：移动 / 复制 / 批量 / ZIP / 搜索 ----------
 @router.post("/move")
-async def move(body: MoveRequest, user: CurrentUser, db: DB) -> BatchOpOut:
-    return BatchOpOut(results=await file_ops_service.move_files(db, user, body.file_ids, body.target_folder_id))
+async def move(body: MoveRequest, user: CurrentUser, db: DB, space_id: int | None = Query(default=None)) -> BatchOpOut:
+    return BatchOpOut(results=await file_ops_service.move_files(db, user, body.file_ids, body.target_folder_id, space_id))
 
 
 @router.post("/copy")
-async def copy(body: CopyRequest, user: CurrentUser, db: DB) -> BatchOpOut:
-    return BatchOpOut(results=await file_ops_service.copy_files(db, user, body.file_ids, body.target_folder_id))
+async def copy(body: CopyRequest, user: CurrentUser, db: DB, space_id: int | None = Query(default=None)) -> BatchOpOut:
+    return BatchOpOut(results=await file_ops_service.copy_files(db, user, body.file_ids, body.target_folder_id, space_id))
 
 
 @router.post("/batch-delete")
