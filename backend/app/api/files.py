@@ -1,8 +1,14 @@
 """文件接口：rename / upload / download / delete（M2-M3）+ move / copy / batch-delete /
 zip / search（M4）。下载与 ZIP 一律走应用网关（PLAN §2.5）。"""
+import json
+import uuid
+
+from sqlalchemy import select
+
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
 
+from app.core.config import get_settings
 from app.core.errors import BizError, ErrorCode
 from app.core.response import ApiRoute
 from app.deps import CurrentUser, DB, RedisDep, StorageDep
@@ -16,7 +22,11 @@ from app.schemas.file import (
     RenameRequest,
     UploadOut,
 )
+from app.models.space import ROLE_VIEWER, SpaceMember
+from app.models.user_file import FILE_STATUS_NORMAL, UserFile
+
 from app.services import file_ops_service, file_service, folder_service, preview_service, rate_limit, version_service, zip_service
+from app.services.permission import ensure_role
 
 router = APIRouter(route_class=ApiRoute, prefix="/files", tags=["files"])
 
@@ -68,8 +78,10 @@ async def download(
         parsed0 = file_service.parse_range_header(range_header, size)
         if isinstance(parsed0, tuple):
             want = parsed0[1]
-    if not await rate_limit.consume_bytes(redis, f"user:{user.id}", want):
-        raise BizError(ErrorCode.RATE_LIMITED, data={"bytes": want})
+    allowed, retry_after = await rate_limit.consume_bytes(redis, f"user:{user.id}", want)
+    if not allowed:
+        raise BizError(ErrorCode.RATE_LIMITED, data={"bytes": want},
+                       headers={"Retry-After": str(retry_after)})
 
     base_headers = {
         "Accept-Ranges": "bytes",
@@ -199,6 +211,132 @@ async def delete_version(
     return await version_service.delete_version(db, storage, user, file_id, version_no)
 
 
+@router.post("/{file_id}/download-ticket")
+async def download_ticket(file_id: int, user: CurrentUser, db: DB, redis: RedisDep) -> dict:
+    """签发一次性下载票据（60s 有效）：浏览器原生下载入口，避免整文件 Blob 驻留内存。"""
+    file = await db.get(UserFile, file_id)
+    if file is None or file.is_folder or file.status != FILE_STATUS_NORMAL:
+        raise BizError(ErrorCode.NOT_FOUND)
+    await ensure_role(db, user.id, file.space_id, ROLE_VIEWER)
+
+    # 额度在签发票据时预扣：429 在此返回，前端可提示用户等待
+    from app.services.version_service import list_versions
+
+    versions = await list_versions(db, user, file_id)
+    size = versions["items"][0]["size"] if versions["items"] else 0
+    allowed, retry_after = await rate_limit.consume_bytes(redis, f"user:{user.id}", size)
+    if not allowed:
+        raise BizError(ErrorCode.RATE_LIMITED, data={"bytes": size},
+                       headers={"Retry-After": str(retry_after)})
+
+    ticket = uuid.uuid4().hex
+    await redis.set(f"dl_ticket:{ticket}",
+                    json.dumps({"file_id": file_id, "user_id": user.id}),
+                    ex=get_settings().download_ticket_ttl_seconds)
+    return {"ticket": ticket, "ttl_seconds": get_settings().download_ticket_ttl_seconds}
+
+
+@router.post("/zip-ticket")
+async def zip_ticket(body: IdsRequest, user: CurrentUser, db: DB, redis: RedisDep) -> dict:
+    """签发 ZIP 打包票据：校验条目并预扣下载额度，60s 内凭票据取包。"""
+    plan = await zip_service.build_plan(db, user, body.file_ids)
+    allowed, retry_after = await rate_limit.consume_bytes(redis, f"user:{user.id}", plan.total_bytes)
+    if not allowed:
+        raise BizError(ErrorCode.RATE_LIMITED, data={"bytes": plan.total_bytes},
+                       headers={"Retry-After": str(retry_after)})
+    import json as _json
+
+    ticket = uuid.uuid4().hex
+    await redis.set(f"zip_ticket:{ticket}",
+                    _json.dumps({"file_ids": body.file_ids, "user_id": user.id}),
+                    ex=get_settings().download_ticket_ttl_seconds)
+    return {"ticket": ticket, "filename": "批量下载.zip",
+            "ttl_seconds": get_settings().download_ticket_ttl_seconds,
+            "total_bytes": plan.total_bytes}
+
+
+@router.get("/zip-dl")
+async def zip_dl(ticket: str = Query(min_length=16, max_length=64),
+                 user: CurrentUser = None, db: DB = None, storage: StorageDep = None, redis: RedisDep = None):
+    """凭 ZIP 票据流式取包（逐文件鉴权重校验，额度已在签发时预扣）。"""
+    import json as _json
+
+    raw = await redis.get(f"zip_ticket:{ticket}")
+    if raw is None:
+        raise BizError(ErrorCode.NOT_FOUND, message="打包票据无效或已过期")
+    await redis.delete(f"zip_ticket:{ticket}")  # 一次性
+    payload = _json.loads(raw)
+    plan = await zip_service.build_plan(db, user, payload["file_ids"])  # 重新逐文件鉴权
+    filename = "批量下载.zip"
+
+    async def stream():
+        async for chunk in zip_service.zip_stream(storage, plan):
+            yield chunk
+
+    return StreamingResponse(
+        stream(), status_code=200, media_type="application/zip",
+        headers={
+            "Content-Disposition": file_service.content_disposition(filename),
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.get("/dl")
+async def dl_by_ticket(ticket: str = Query(min_length=16, max_length=64), db: DB = None, storage: StorageDep = None, redis: RedisDep = None):
+    """票据下载：一次性（核销即删）、短时效；仍实时校验文件状态与额度（撤销语义保留）。"""
+
+    raw = await redis.get(f"dl_ticket:{ticket}")
+    if raw is None:
+        raise BizError(ErrorCode.NOT_FOUND, message="下载票据无效或已过期")
+    await redis.delete(f"dl_ticket:{ticket}")  # 一次性核销
+    payload = json.loads(raw)
+    file = await db.get(UserFile, int(payload["file_id"]))
+    if file is None or file.is_folder or file.status != FILE_STATUS_NORMAL:
+        raise BizError(ErrorCode.NOT_FOUND)
+    member = (
+        await db.execute(
+            select(UserFile.space_id, SpaceMember.role)
+            .select_from(UserFile)
+            .join(SpaceMember, SpaceMember.space_id == UserFile.space_id)
+            .where(UserFile.id == file.id, SpaceMember.user_id == int(payload["user_id"]))
+        )
+    ).first()
+    if member is None:
+        raise BizError(ErrorCode.NOT_FOUND)
+    await ensure_role(db, int(payload["user_id"]), member[0], ROLE_VIEWER)
+
+    if file.current_version_id is None:
+        raise BizError(ErrorCode.NOT_FOUND)
+    from app.models.file_version import FileVersion
+    from app.models.storage_object import OBJECT_STATUS_ACTIVE, StorageObject
+
+    version = await db.get(FileVersion, file.current_version_id)
+    obj = await db.get(StorageObject, version.storage_object_id)
+    if obj is None or obj.status != OBJECT_STATUS_ACTIVE:
+        raise BizError(ErrorCode.INTERNAL, message="文件内容缺失", http_status=500)
+    size = int(obj.size)
+    allowed, retry_after = await rate_limit.consume_bytes(redis, f"user:{payload['user_id']}", size)
+    if not allowed:
+        raise BizError(ErrorCode.RATE_LIMITED, data={"bytes": size},
+                       headers={"Retry-After": str(retry_after)})
+
+    async def stream():
+        async for chunk in file_service.iter_object(storage, obj, 0, size):
+            yield chunk
+
+    return StreamingResponse(
+        stream(), status_code=200, media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": file_service.content_disposition(file.name),
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Length": str(size),
+        },
+    )
+
+
 @router.delete("/{file_id}")
 async def trash(file_id: int, user: CurrentUser, db: DB) -> dict:
     return await file_service.trash_file(db, user, file_id)
@@ -230,8 +368,10 @@ async def zip_download(
     except ValueError:
         raise BizError(ErrorCode.BAD_REQUEST, message="ids 必须为逗号分隔的文件 id")
     plan = await zip_service.build_plan(db, user, file_ids)
-    if not await rate_limit.consume_bytes(redis, f"user:{user.id}", plan.total_bytes):
-        raise BizError(ErrorCode.RATE_LIMITED, data={"bytes": plan.total_bytes})
+    allowed, retry_after = await rate_limit.consume_bytes(redis, f"user:{user.id}", plan.total_bytes)
+    if not allowed:
+        raise BizError(ErrorCode.RATE_LIMITED, data={"bytes": plan.total_bytes},
+                       headers={"Retry-After": str(retry_after)})
     filename = "批量下载.zip"
     headers = {
         "Content-Disposition": file_service.content_disposition(filename),

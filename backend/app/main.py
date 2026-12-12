@@ -129,6 +129,7 @@ def create_app() -> FastAPI:
         return JSONResponse(
             content=error_body(int(exc.code), exc.message, exc.data),
             status_code=exc.http_status,
+            headers=getattr(exc, "headers", None) or None,
         )
 
     @app.exception_handler(RequestValidationError)

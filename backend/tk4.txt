@@ -1,0 +1,68 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+____________________ test_ticket_flow_one_time_and_content ____________________
+tests\m9_download_ticket\test_tickets.py:34: in test_ticket_flow_one_time_and_content
+    assert dl.status_code == 200
+E   assert 500 == 200
+E    +  where 500 = <Response [500 Internal Server Error]>.status_code
+------------------------------ Captured log call ------------------------------
+ERROR    app.main:main.py:105 unhandled exception
+Traceback (most recent call last):
+  File "C:\Users\ruanyuantao\Desktop\project\网盘作业\netdisk\backend\.venv\Lib\site-packages\starlette\middleware\base.py", line 157, in call_next
+    message = await recv_stream.receive()
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\ruanyuantao\Desktop\project\网盘作业\netdisk\backend\.venv\Lib\site-packages\anyio\streams\memory.py", line 143, in receive
+    raise EndOfStream from None
+anyio.EndOfStream
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\ruanyuantao\Desktop\project\网盘作业\netdisk\backend\app\main.py", line 103, in trace_middleware
+    response = await call_next(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\ruanyuantao\Desktop\project\网盘作业\netdisk\backend\.venv\Lib\site-packages\starlette\middleware\base.py", line 163, in call_next
+    raise app_exc
+  File "C:\Users\ruanyuantao\Desktop\project\网盘作业\netdisk\backend\.venv\Lib\site-packages\starlette\middleware\base.py", line 149, in coro
+    await self.app(scope, receive_or_disconnect, send_no_error)
+  File "C:\Users\ruanyuantao\Desktop\project\网盘作业\netdisk\backend\.venv\Lib\site-packages\starlette\middleware\cors.py", line 85, in __call__
+    await self.app(scope, receive, send)
+  File "C:\Users\ruanyuantao\Desktop\project\网盘作业\netdisk\backend\.venv\Lib\site-packages\starlette\middleware\exceptions.py", line 62, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "C:\Users\ruanyuantao\Desktop\project\网盘作业\netdisk\backend\.venv\Lib\site-packages\starlette\_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "C:\Users\ruanyuantao\Desktop\project\网盘作业\netdisk\backend\.venv\Lib\site-packages\starlette\_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "C:\Users\ruanyuantao\Desktop\project\网盘作业\netdisk\backend\.venv\Lib\site-packages\starlette\routing.py", line 715, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "C:\Users\ruanyuantao\Desktop\project\网盘作业\netdisk\backend\.venv\Lib\site-packages\starlette\routing.py", line 735, in app
+    await route.handle(scope, receive, send)
+  File "C:\Users\ruanyuantao\Desktop\project\网盘作业\netdisk\backend\.venv\Lib\site-packages\starlette\routing.py", line 288, in handle
+    await self.app(scope, receive, send)
+  File "C:\Users\ruanyuantao\Desktop\project\网盘作业\netdisk\backend\.venv\Lib\site-packages\starlette\routing.py", line 76, in app
+    await wrap_app_handling_exceptions(app, request)(scope, receive, send)
+  File "C:\Users\ruanyuantao\Desktop\project\网盘作业\netdisk\backend\.venv\Lib\site-packages\starlette\_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "C:\Users\ruanyuantao\Desktop\project\网盘作业\netdisk\backend\.venv\Lib\site-packages\starlette\_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "C:\Users\ruanyuantao\Desktop\project\网盘作业\netdisk\backend\.venv\Lib\site-packages\starlette\routing.py", line 73, in app
+    response = await f(request)
+               ^^^^^^^^^^^^^^^^
+  File "C:\Users\ruanyuantao\Desktop\project\网盘作业\netdisk\backend\app\core\response.py", line 35, in custom_handler
+    response = await original(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\ruanyuantao\Desktop\project\网盘作业\netdisk\backend\.venv\Lib\site-packages\fastapi\routing.py", line 301, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<3 lines>...
+    )
+    ^
+  File "C:\Users\ruanyuantao\Desktop\project\网盘作业\netdisk\backend\.venv\Lib\site-packages\fastapi\routing.py", line 212, in run_endpoint_function
+    return await dependant.call(**values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\ruanyuantao\Desktop\project\网盘作业\netdisk\backend\app\api\files.py", line 292, in dl_by_ticket
+    await ensure_role(db, int(payload["user_id"]), member[0], ROLE_VIEWER)
+          ^^^^^^^^^^^
+NameError: name 'ensure_role' is not defined
+=========================== short test summary info ===========================
+FAILED tests/m9_download_ticket/test_tickets.py::test_ticket_flow_one_time_and_content

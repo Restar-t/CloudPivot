@@ -1,0 +1,15 @@
+.F..F                                                                    [100%]
+================================== FAILURES ===================================
+_______________________ test_ticket_requires_membership _______________________
+tests\m9_download_ticket\test_tickets.py:51: in test_ticket_requires_membership
+    assert resp.status_code == 404  # 非成员隐藏存在性
+E   assert 200 == 404
+E    +  where 200 = <Response [200 OK]>.status_code
+________________________ test_ticket_quota_pre_deduct _________________________
+tests\m9_download_ticket\test_tickets.py:102: in test_ticket_quota_pre_deduct
+    assert resp2.status_code == 429
+E   assert 200 == 429
+E    +  where 200 = <Response [200 OK]>.status_code
+=========================== short test summary info ===========================
+FAILED tests/m9_download_ticket/test_tickets.py::test_ticket_requires_membership
+FAILED tests/m9_download_ticket/test_tickets.py::test_ticket_quota_pre_deduct

@@ -64,8 +64,10 @@ async def download(
         parsed0 = file_service.parse_range_header(range_header0, size)
         if isinstance(parsed0, tuple):
             want = parsed0[1]
-    if not await consume_bytes(redis, f"share:{session}", want):
-        raise BizError(ErrorCode.RATE_LIMITED, data={"bytes": want})
+    allowed, retry_after = await consume_bytes(redis, f"share:{session}", want)
+    if not allowed:
+        raise BizError(ErrorCode.RATE_LIMITED, data={"bytes": want},
+                       headers={"Retry-After": str(retry_after)})
 
     base_headers = {
         "Accept-Ranges": "bytes",
@@ -99,13 +101,18 @@ async def download(
 
 @router.get("/{token}/preview")
 async def preview(
-    token: str, db: DB, storage: StorageDep,
+    token: str, db: DB, storage: StorageDep, redis: RedisDep,
     session: str = Query(min_length=8, max_length=64),
 ):
     """公开预览：图片/PDF inline（CSP+nosniff）；文本 ≤2MiB inline；其余 attachment 下载。"""
     share, sess, version, file = await share_service.validate_session(db, token, session)
     obj = await _load_object(db, version.id)
     size = int(obj.size)
+    # 额度控制：预览按全量字节预扣（与下载同规则）
+    allowed, retry_after = await consume_bytes(redis, f"share:{session}", size)
+    if not allowed:
+        raise BizError(ErrorCode.RATE_LIMITED, data={"bytes": size},
+                       headers={"Retry-After": str(retry_after)})
 
     head = b""
     async for chunk in file_service.iter_object(storage, obj, 0, min(64, size)):

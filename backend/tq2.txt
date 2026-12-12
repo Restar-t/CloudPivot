@@ -1,0 +1,9 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+________________________ test_ticket_quota_pre_deduct _________________________
+tests\m9_download_ticket\test_tickets.py:100: in test_ticket_quota_pre_deduct
+    assert resp.status_code == 429  # 600B 超过整桶 512B → 首张即拒
+E   assert 200 == 429
+E    +  where 200 = <Response [200 OK]>.status_code
+=========================== short test summary info ===========================
+FAILED tests/m9_download_ticket/test_tickets.py::test_ticket_quota_pre_deduct

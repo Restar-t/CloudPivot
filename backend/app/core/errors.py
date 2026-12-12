@@ -136,9 +136,11 @@ class BizError(Exception):
         message: Optional[str] = None,
         http_status: Optional[int] = None,
         data=None,
+        headers: Optional[dict] = None,
     ) -> None:
         self.code = code
         self.message = message or _MESSAGES.get(code, "未知错误")
         self.http_status = http_status or _HTTP_STATUS.get(code, 400)
         self.data = data
+        self.headers = headers or {}
         super().__init__(f"[{int(code)}] {self.message}")

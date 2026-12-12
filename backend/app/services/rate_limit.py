@@ -23,25 +23,36 @@ local t = redis.call('HMGET', key, 'tokens', 'ts')
 local tokens = tonumber(t[1]) or burst
 local ts = tonumber(t[2]) or now
 if ts > now then ts = now end
-tokens = math.min(burst, tokens + (now - ts) / 1000.0 * rate)
+tokens = math.min(burst, math.max(tokens, -burst) + (now - ts) / 1000.0 * rate)
 local allowed = 0
-if tokens >= size then tokens = tokens - size; allowed = 1 end
+local wait_ms = 0
+if tokens >= size then
+  tokens = tokens - size
+  allowed = 1
+else
+  wait_ms = math.ceil((size - tokens) / rate * 1000)
+end
 redis.call('HSET', key, 'tokens', tokens, 'ts', now)
 redis.call('EXPIRE', key, 86400)
-return allowed
+return {allowed, wait_ms}
 """
 
 
-async def consume_bytes(redis: Redis, scope_key: str, size: int) -> bool:
-    """预扣 size 字节令牌；不足 → False（调用方转 429）。size 超过桶容量时按整桶扣。"""
+async def consume_bytes(redis: Redis, scope_key: str, size: int) -> tuple[bool, int]:
+    """预扣 size 字节额度。返回 (是否放行, 建议等待秒数)。
+
+    语义口径：请求级“下载额度控制”——进入时按预期字节数预扣，额度不足即 429
+    （Retry-After 给出补足额度的时间）；**放行后的传输速率不做持续节流**。
+    """
     settings = get_settings()
     if not settings.rate_limit_enabled:
-        return True
+        return True, 0
     burst = max(settings.download_rate_burst_bytes, 1)
-    need = min(size, burst)
     now_ms = int(__import__("time").time() * 1000)
-    allowed = await redis.eval(
+    result = await redis.eval(
         _LUA, 1, f"rl:{scope_key}",
-        now_ms, settings.download_rate_limit_bytes, burst, need,
+        now_ms, settings.download_rate_limit_bytes, burst, size,
     )
-    return int(allowed) == 1
+    allowed = int(result[0]) == 1
+    retry_after = max(1, int(result[1]) / 1000) if not allowed else 0
+    return allowed, retry_after
