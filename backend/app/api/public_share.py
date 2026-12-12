@@ -13,6 +13,7 @@ from app.core.config import get_settings
 from app.core.errors import BizError, ErrorCode
 from app.core.response import ApiRoute
 from app.deps import DB, RedisDep, StorageDep
+from app.services.rate_limit import consume_bytes
 from app.models.file_version import FileVersion
 from app.models.storage_object import StorageObject
 from app.services import file_service, preview_service, share_service
@@ -49,13 +50,22 @@ async def _load_object(db: DB, version_id: int) -> StorageObject:
 
 @router.get("/{token}/download")
 async def download(
-    token: str, request: Request, db: DB, storage: StorageDep,
+    token: str, request: Request, db: DB, storage: StorageDep, redis: RedisDep,
     session: str = Query(min_length=8, max_length=64),
 ):
     share, sess, version, file = await share_service.validate_session(db, token, session)
     obj = await _load_object(db, version.id)
     size = int(obj.size)
     etag = f'"{obj.sha256}"'
+
+    range_header0 = request.headers.get("Range")
+    want = size
+    if range_header0:
+        parsed0 = file_service.parse_range_header(range_header0, size)
+        if isinstance(parsed0, tuple):
+            want = parsed0[1]
+    if not await consume_bytes(redis, f"share:{session}", want):
+        raise BizError(ErrorCode.RATE_LIMITED, data={"bytes": want})
 
     base_headers = {
         "Accept-Ranges": "bytes",

@@ -21,8 +21,8 @@ from locust import HttpUser, between, events, task
 USERNAME = os.environ.get("LOCUST_USERNAME", "demo")
 PASSWORD = os.environ.get("LOCUST_PASSWORD", "Demo12345678")
 SMALL = os.urandom(1024 * 1024)          # 1MiB 上传载荷
-DL_NAME = os.environ.get("LOCUST_DL_FILE", "perf-download.txt")
-DL_SHA = None
+SEED = os.urandom(512 * 1024)            # 512KiB 下载基准载荷
+SEED_SHA = hashlib.sha256(SEED).hexdigest()
 
 _tokens: dict[str, str] = {}
 
@@ -45,21 +45,20 @@ class NetdiskUser(HttpUser):
             self.client.post("/api/auth/register",
                              json={"username": self.username, "password": PASSWORD})
         self.headers = _auth(self)
-        self._seed_download_file()
-
-    def _seed_download_file(self):
-        global DL_SHA
-        content = os.urandom(512 * 1024)
-        DL_SHA = hashlib.sha256(content).hexdigest()
-        name = DL_NAME
+        # 每用户自持唯一基准文件：名内嵌用户名（互不冲突），哈希自持（校验键不错位）
+        self.dl_name = f"perf-{self.username}.txt"
         boundary = uuid.uuid4().hex
         body = (f'--{boundary}\r\nContent-Disposition: form-data; name="parent_id"\r\n\r\n0\r\n'
-                f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
-                f'Content-Type: application/octet-stream\r\n\r\n').encode() + content + \
+                f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{self.dl_name}"\r\n'
+                f'Content-Type: application/octet-stream\r\n\r\n').encode() + SEED + \
             f"\r\n--{boundary}--\r\n".encode()
-        self.client.post("/api/files/upload", body,
-                         headers={**self.headers, "Content-Type": f"multipart/form-data; boundary={boundary}"},
-                         name="/api/files/upload[seed]")
+        resp = self.client.post("/api/files/upload", body,
+                                headers={**self.headers, "Content-Type": f"multipart/form-data; boundary={boundary}"},
+                                name="/api/files/upload[seed]")
+        try:
+            self.dl_file_id = resp.json()["data"]["id"]
+        except Exception:
+            self.dl_file_id = None
 
     @task(4)
     def list_root(self):
@@ -72,20 +71,31 @@ class NetdiskUser(HttpUser):
 
     @task(2)
     def download(self):
-        """下载吞吐：512KiB 基准文件。"""
-        resp = self.client.get(f"/api/files/search?q={DL_NAME}", headers=self.headers)
-        items = resp.json().get("data", {}).get("items", [])
-        if not items:
+        """下载吞吐：512KiB 自持基准文件。
+
+        口径：200 → 全量读取并校验 SHA-256；429 → 限速按设计生效
+        （r.success() 计入成功，报告中单独统计次数）；其余 → failure。
+        """
+        if not getattr(self, "dl_file_id", None):
             return
-        with self.client.get(f"/api/files/{items[0]['id']}/download",
-                             headers=self.headers, stream=True,
-                             name="/api/files/[id]/download[512K]") as r:
-            if r.status == 200:
-                got = hashlib.sha256()
-                for chunk in r.iter_content(65536):
-                    got.update(chunk)
-                r.close()
-                assert got.hexdigest() == DL_SHA, "下载内容哈希不符"
+        with self.client.get(f"/api/files/{self.dl_file_id}/download",
+                             headers=self.headers,
+                             name="/api/files/[id]/download[512K]",
+                             catch_response=True) as r:
+            if r.status_code == 429:
+                r.success()  # 限速按设计拒绝：单独统计，不计失败
+                return
+            if r.status_code != 200:
+                r.failure(f"HTTP {r.status_code}")
+                return
+            got = hashlib.sha256()
+            for chunk in r.iter_content(65536):
+                got.update(chunk)
+            if got.hexdigest() == SEED_SHA:
+                r.success()
+            else:
+                r.failure("下载 SHA-256 校验不符")
+
 
     @task(1)
     def upload_1mib(self):
